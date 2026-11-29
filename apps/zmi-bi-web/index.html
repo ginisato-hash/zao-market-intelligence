@@ -25,11 +25,61 @@
       </div>
     </header>
 
+    <section class="market-map" aria-labelledby="marketMapTitle">
+      <div class="market-map-heading">
+        <div>
+          <h2 id="marketMapTitle">蔵王 市場価格マップ</h2>
+          <p>1点はOTAで取得した1件の料金です。宿泊日別に、全施設の観測を表示します。</p>
+        </div>
+        <p id="marketMapSummary" class="market-map-summary" role="status">観測データを読み込み中…</p>
+      </div>
+      <div class="market-map-tools" aria-label="市場価格マップの表示条件">
+        <label>開始日<input id="marketMapFrom" type="date"></label>
+        <label>終了日<input id="marketMapTo" type="date"></label>
+        <label>施設<select id="marketMapFacility"><option value="all">全施設</option></select></label>
+        <label>OTA<select id="marketMapSource"><option value="all">全ソース</option></select></label>
+        <div class="market-map-actions">
+          <button type="button" id="marketMapToday" class="btn btn-secondary">今日から</button>
+          <button type="button" id="marketMapAll" class="btn btn-secondary">全期間</button>
+        </div>
+      </div>
+      <div class="market-map-key">
+        <details class="market-map-facilities">
+          <summary>施設の色</summary>
+          <div id="marketMapFacilityKey" class="market-map-facility-key"></div>
+        </details>
+        <span class="market-map-age">古い観測 <i></i><i></i><i></i> 最新の観測</span>
+      </div>
+      <div id="marketMapPlot" class="market-map-plot">
+        <canvas id="marketMapCanvas" tabindex="0" aria-label="宿泊日別の取得料金散布図" aria-describedby="marketMapHelp"></canvas>
+        <div class="market-map-nav" aria-label="グラフの移動と拡大">
+          <button type="button" id="marketMapPrev" aria-label="以前の宿泊日" title="以前の宿泊日">‹</button>
+          <button type="button" id="marketMapZoomOut" aria-label="縮小" title="縮小">−</button>
+          <button type="button" id="marketMapZoomIn" aria-label="拡大" title="拡大">+</button>
+          <button type="button" id="marketMapNext" aria-label="後の宿泊日" title="後の宿泊日">›</button>
+        </div>
+        <div id="marketMapTooltip" class="market-map-tooltip" aria-hidden="true" hidden></div>
+      </div>
+      <p class="market-map-help" id="marketMapHelp">点を選ぶと、同じ日・同じ金額に重なった観測を確認できます。ドラッグで宿泊日を移動できます。</p>
+      <div class="market-map-inspect">
+        <label>宿泊日の観測を確認 <input id="marketMapInspectDay" type="date"></label>
+        <button type="button" id="marketMapInspect" class="btn btn-secondary">観測一覧</button>
+      </div>
+      <section class="market-map-details" id="marketMapDetails" aria-label="観測の詳細" hidden>
+        <p id="marketMapDetailTitle" role="status"></p>
+        <div id="marketMapDetailRecords"></div>
+        <div class="market-map-actions" id="marketMapDetailNav" hidden>
+          <button type="button" id="marketMapDetailPrev" class="btn btn-secondary">前へ</button>
+          <button type="button" id="marketMapDetailNext" class="btn btn-secondary">次へ</button>
+        </div>
+      </section>
+    </section>
+
     <section class="notice" role="note">
       この画面は、OTA上に表示されている価格と販売状況を見た市場ボードです。PMS実在庫・実稼働率ではありません。「市場の詰まり具合」は、OTA上で販売不可と見えた宿の割合を参考にしています。
     </section>
 
-    <section class="controls" aria-label="表示条件">
+    <section class="controls" aria-label="下の市場集計の表示条件">
       <label class="control">月×期間
         <select id="periodSelect"></select>
         <small>当期間を自動選択。過去は3期分まで保持。</small>
@@ -77,5 +127,6 @@
   </div>
   <div id="toast" class="toast" hidden></div>
   <script src="assets/app.js"></script>
+  <script type="module" src="assets/market-price-map.mjs"></script>
 </body>
 </html>
