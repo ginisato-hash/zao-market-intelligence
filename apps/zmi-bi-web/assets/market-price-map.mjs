@@ -8,6 +8,18 @@ const yen = value => number.format(value) + '円';
 const iso = day => new Date(day * DAY).toISOString().slice(0, 10);
 const parseDay = text => /^\d{4}-\d{2}-\d{2}$/u.test(text) ? Date.parse(text + 'T00:00:00Z') / DAY : NaN;
 const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
+const rangeKey = 'zmi-market-map-range';
+
+export function forwardRange(now) {
+    const today = Math.floor((now + 9 * 3_600_000) / DAY);
+    return [today, today + 89];
+}
+
+export function calendarDay(day) {
+    const date = new Date(day * DAY);
+    const weekday = date.getUTCDay();
+    return { weekend: weekday === 0 || weekday === 6, weekStart: weekday === 1, monthStart: date.getUTCDate() === 1 };
+}
 
 function recency(time, first, last) {
     if (first === last) return 1;
@@ -61,8 +73,21 @@ function mount() {
     const ctx = canvas.getContext('2d');
     const perPage = 30;
     let model, index, hues, colorCache, from, to, selected = null, page = 0, plot, pending = false, drag = null;
+    let rangeMode = 'forward';
+    try {
+        const saved = JSON.parse(sessionStorage.getItem(rangeKey));
+        if (saved?.mode === 'all') rangeMode = 'all';
+        if (saved?.mode === 'manual' && Number.isSafeInteger(saved.from) && Number.isSafeInteger(saved.to) && saved.from <= saved.to) {
+            rangeMode = 'manual';
+            ({ from, to } = saved);
+        }
+    } catch { /* Storage may be disabled. Use the current JST window. */ }
     const source = () => filter.value === 'all' ? -1 : Number(filter.value);
     const facility = () => facilityFilter.value === 'all' ? -1 : Number(facilityFilter.value);
+    const bounds = () => {
+        const [today, limit] = forwardRange(Date.now());
+        return [Math.min(today, model.manifest.firstStayDay), Math.max(limit, model.manifest.lastStayDay)];
+    };
 
     function schedule() {
         if (pending) return;
@@ -70,13 +95,19 @@ function mount() {
         requestAnimationFrame(() => { pending = false; if (model && ctx) render(); });
     }
 
-    function setRange(start, end) {
+    function setRange(start, end, mode = 'manual') {
         if (!model || !Number.isFinite(start) || !Number.isFinite(end) || start > end) return;
-        const { firstStayDay: first, lastStayDay: last } = model.manifest;
+        const [first, last] = bounds();
+        rangeMode = mode;
         from = clamp(Math.round(start), first, last);
         to = clamp(Math.round(end), from, last);
+        for (const control of [rangeFrom, rangeTo, dayInput]) {
+            control.min = iso(first);
+            control.max = iso(last);
+        }
         rangeFrom.value = iso(from);
         rangeTo.value = iso(to);
+        try { sessionStorage.setItem(rangeKey, JSON.stringify({ mode, from, to })); } catch { /* Optional storage. */ }
         dayInput.value = iso(clamp(parseDay(dayInput.value) || from, from, to));
         if (selected && (selected.day < from || selected.day > to)) showDetails(null);
         tooltip.hidden = true;
@@ -85,14 +116,14 @@ function mount() {
 
     function shift(days) {
         if (!model) return;
-        const { firstStayDay: first, lastStayDay: last } = model.manifest;
+        const [first, last] = bounds();
         const start = clamp(from + days, first, last - (to - from));
         setRange(start, start + to - from);
     }
 
     function zoom(scale, anchor = (from + to) / 2) {
         if (!model) return;
-        const { firstStayDay: first, lastStayDay: last } = model.manifest;
+        const [first, last] = bounds();
         const width = Math.min(last - first, Math.max(0, Math.round((to - from + 1) * scale) - 1));
         const fraction = from === to ? 0.5 : (anchor - from) / (to - from);
         const start = clamp(Math.round(anchor - width * fraction), first, last - width);
@@ -127,6 +158,16 @@ function mount() {
         const y = price => bottom - price / upper * (bottom - top);
         plot = { left, right, top, bottom, upper, x, y };
 
+        const span = to - from;
+        const showWeeks = span <= 120;
+        const halfDay = span ? (right - left) / span / 2 : (right - left) / 2;
+        ctx.fillStyle = '#eef3f5';
+        for (let day = from; day <= to; day++) {
+            if (!calendarDay(day).weekend) continue;
+            const start = Math.max(left, x(day) - halfDay);
+            ctx.fillRect(start, top, Math.min(right, x(day) + halfDay) - start, bottom - top);
+        }
+
         ctx.font = '11px system-ui, sans-serif';
         ctx.lineWidth = 1;
         ctx.strokeStyle = '#d8e6e5';
@@ -141,17 +182,30 @@ function mount() {
         ctx.textAlign = 'left';
         ctx.fillText('取得料金（円）', 12, 24);
         ctx.textBaseline = 'top';
-        const span = to - from;
-        const labelCount = Math.max(1, Math.floor((right - left) / 73));
-        const segments = Math.min(span, labelCount);
-        const labelled = new Set(Array.from({ length: segments + 1 }, (_, i) =>
-            from + Math.round(span * i / Math.max(1, segments))));
-        for (const tick of labelled) {
-            const xx = x(tick);
-            ctx.beginPath(); ctx.moveTo(xx, bottom); ctx.lineTo(xx, bottom + 4); ctx.stroke();
-            ctx.textAlign = 'center';
-            ctx.fillText(iso(tick).slice(5).replace('-', '/'), xx, bottom + 8);
+        const startDate = new Date(from * DAY);
+        const nextMonth = Date.UTC(startDate.getUTCFullYear(), startDate.getUTCMonth() + 1, 1) / DAY;
+        let lastWeekLabel = -Infinity, lastMonthLabel = -Infinity;
+        for (let day = from; day <= to; day++) {
+            const { weekStart, monthStart } = calendarDay(day);
+            const xx = x(day);
+            if (monthStart || (showWeeks && weekStart)) {
+                ctx.strokeStyle = monthStart ? '#8fa9ad' : '#d8e6e5';
+                ctx.beginPath(); ctx.moveTo(xx, top); ctx.lineTo(xx, bottom + 4); ctx.stroke();
+            }
+            const leadingMonth = day === from && (nextMonth > to || x(nextMonth) - xx >= 65);
+            if ((monthStart || leadingMonth) && xx - lastMonthLabel >= 65) {
+                const label = iso(day).slice(0, 7);
+                ctx.textAlign = 'left';
+                ctx.fillText(label.replace('-', '年') + '月', Math.min(xx + 3, right - 65), top - 16);
+                lastMonthLabel = xx;
+            }
+            if (showWeeks && (weekStart || day === from) && xx - lastWeekLabel >= 46) {
+                ctx.textAlign = 'center';
+                ctx.fillText(iso(day).slice(5).replace('-', '/'), xx, bottom + 8);
+                lastWeekLabel = xx;
+            }
         }
+        ctx.textAlign = 'center';
         ctx.fillText('宿泊日 ' + iso(from) + (from === to ? '' : ' 〜 ' + iso(to)), (left + right) / 2, bottom + 29);
         if (!count) ctx.fillText('この範囲に料金観測はありません', (left + right) / 2, (top + bottom) / 2);
 
@@ -261,8 +315,8 @@ function mount() {
         const loc = location(event);
         if (drag && Math.abs(event.clientX - drag.x) > 5 && Math.abs(event.clientX - drag.x) > Math.abs(event.clientY - drag.y)) {
             const movement = Math.round((drag.x - event.clientX) * drag.span / (plot.right - plot.left));
-            const { firstStayDay, lastStayDay } = model.manifest;
-            const first = clamp(drag.first + movement, firstStayDay, lastStayDay - drag.span);
+            const [firstDay, lastDay] = bounds();
+            const first = clamp(drag.first + movement, firstDay, lastDay - drag.span);
             if (!drag.moved) canvas.setPointerCapture(event.pointerId);
             drag.moved = true;
             setRange(first, first + drag.span);
@@ -301,8 +355,8 @@ function mount() {
         const id = { ArrowLeft: 'Prev', ArrowRight: 'Next', '+': 'ZoomIn', '-': 'ZoomOut', Home: 'All' }[event.key];
         if (id) { event.preventDefault(); $(id).click(); }
     });
-    $('All').onclick = () => model && setRange(model.manifest.firstStayDay, model.manifest.lastStayDay);
-    $('Today').onclick = () => model && setRange(Math.floor((Date.now() + 9 * 3_600_000) / DAY), model.manifest.lastStayDay);
+    $('All').onclick = () => model && setRange(model.manifest.firstStayDay, model.manifest.lastStayDay, 'all');
+    $('Today').onclick = () => model && setRange(...forwardRange(Date.now()), 'forward');
     rangeFrom.onchange = () => setRange(parseDay(rangeFrom.value), Math.max(parseDay(rangeFrom.value), parseDay(rangeTo.value)));
     rangeTo.onchange = () => setRange(Math.min(parseDay(rangeFrom.value), parseDay(rangeTo.value)), parseDay(rangeTo.value));
     filter.onchange = () => { showDetails(selected); schedule(); };
@@ -320,10 +374,6 @@ function mount() {
             .then(response => { if (!response.ok) throw Error('市場価格を読み込めません'); return response.json(); })
             .then(document => {
                 index = verifyObservations(document);
-                for (const control of [rangeFrom, rangeTo, dayInput]) {
-                    control.min = iso(document.manifest.firstStayDay);
-                    control.max = iso(document.manifest.lastStayDay);
-                }
                 if (!model) SOURCES.forEach((name, i) => filter.append(new Option(name, String(i))));
                 const previous = model;
                 const activeFacility = previous?.properties[facility()];
@@ -341,8 +391,8 @@ function mount() {
                     return label;
                 }));
                 showDetails(null);
-                if (previous && (from !== previous.manifest.firstStayDay || to !== previous.manifest.lastStayDay)) setRange(from, to);
-                else $('All').click();
+                if (rangeMode === 'manual') setRange(from, to);
+                else $(rangeMode === 'all' ? 'All' : 'Today').click();
             })
             .catch(() => { summary.textContent = model ? '更新できませんでした。直前の観測を表示しています。' : '市場価格マップのデータを読み込めませんでした。'; });
     }
