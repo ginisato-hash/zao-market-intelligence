@@ -7,7 +7,7 @@
 // collects, appends, syncs the DB, refreshes AI context, publishes, or emits
 // pricing/PMS output. `--check` validates output without failing the build.
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   BI_CSV_HEADERS,
@@ -37,6 +37,7 @@ import {
 import { buildOwnPropertyPriceRows, renderOwnPropertyPriceCsv } from "../services/ownPropertyPricesExport";
 import { detectPriceChanges, type PriceChangeRecord } from "../services/priorityPriceChangeDetection";
 import { liveTargets } from "../services/marketRefreshTargetUniverse";
+import { MARKET_PRICE_OBSERVATIONS_FILE, MARKET_PRICE_OBSERVATIONS_MAX_BYTES, readMarketPriceObservations } from "../services/marketPriceObservationsExport";
 
 function renderPriceChangeCsv(rows: readonly PriceChangeRecord[]): string {
   const headers = ["target_type", "property", "display_name", "source", "checkin", "previous_price", "latest_price", "delta_amount", "delta_rate", "direction", "previous_collected_at_jst", "latest_collected_at_jst"];
@@ -236,6 +237,11 @@ function run(): void {
   }
   const generatedAtJst = jstIso();
   const { rows, total, skipped } = readHistory();
+  const observations = readMarketPriceObservations(HISTORY_DIR, ".data/market-observations");
+  const observedJson = JSON.stringify(observations);
+  if (Buffer.byteLength(observedJson) > MARKET_PRICE_OBSERVATIONS_MAX_BYTES) {
+    throw Error("MARKET_OBSERVATIONS_PAGES_ASSET_LIMIT");
+  }
   const latest = latestObservations(rows);
   const unifiedAll = unifyByPropertyCheckin(latest);
   // BI publish scope: keep default period + 3 previous + all future periods.
@@ -316,6 +322,17 @@ function run(): void {
   const validationErrors = collectBiValidationErrors(csvText, metadata);
   const nonEmpty = metadata.unified_rows > 0 && metadata.latest_collected_at_jst !== "";
   const ok = validationErrors.length === 0 && nonEmpty;
+  if (ok) {
+    // Stage on the same filesystem outside the Git data-only scope.
+    const staging = mkdtempSync(resolve(".data/.market-price-observations-"));
+    try {
+      const staged = join(staging, MARKET_PRICE_OBSERVATIONS_FILE);
+      writeFileSync(staged, observedJson, { encoding: "utf8", flag: "wx" });
+      renameSync(staged, resolve(OUT_DIR, MARKET_PRICE_OBSERVATIONS_FILE));
+    } finally {
+      rmSync(staging, { recursive: true });
+    }
+  }
 
   const decision = checkOnly
     ? (ok ? "bi_web_export_check_ok" : "bi_web_export_check_failed")
@@ -326,6 +343,9 @@ function run(): void {
   console.log(`history_rows_skipped_invalid=${skipped}`);
   console.log(`generated_at_jst=${generatedAtJst}`);
   console.log(`history_rows_total=${metadata.history_rows_total}`);
+  console.log(`price_observation_input_rows=${observations.manifest.sourceRows}`);
+  console.log(`price_observation_points=${observations.manifest.points}`);
+  console.log(`price_observation_sha256=${observations.manifest.observationsSha256}`);
   console.log(`latest_observation_rows=${metadata.latest_observation_rows}`);
   console.log(`unified_rows=${metadata.unified_rows}`);
   console.log(`distinct_properties=${metadata.distinct_properties}`);

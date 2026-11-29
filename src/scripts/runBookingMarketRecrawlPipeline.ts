@@ -225,11 +225,18 @@ function main(): void {
     report.price_confidence_after = kv(conf.out, "price_confidence_after");
 
     let publishUrl: string | null = null;
-    if (rowsAppended > 0) {
+    const observationExport = "apps/zmi-bi-web/data/market_price_observations.json";
+    const mapStatus = run("git", ["status", "--porcelain", "--", observationExport]);
+    if (!mapStatus.ok) { report.decision = "aborted_observation_export_status_unverified"; finishReport(report); process.exitCode = 1; return; }
+    const observationsChanged = mapStatus.out.trim() !== "";
+    if (rowsAppended > 0 || observationsChanged) {
       // 11. Commit DATA only (history shards + BI data) + push.
-      const historyFiles = stringArray(plan["history_files_to_update"]).map((f) => `.data/history/${f}`);
-      if (historyFiles.length === 0) { report.decision = "aborted_missing_history_files_to_update"; finishReport(report); process.exitCode = 1; return; }
-      const allowedCommitFiles = [...historyFiles, "apps/zmi-bi-web/data/metadata.json", "apps/zmi-bi-web/data/zmi_market_unified.csv"];
+      const historyFiles = rowsAppended > 0 ? stringArray(plan["history_files_to_update"]).map((f) => `.data/history/${f}`) : [];
+      if (rowsAppended > 0 && historyFiles.length === 0) {
+        report.decision = "aborted_missing_history_files_to_update"; finishReport(report); process.exitCode = 1; return;
+      }
+      const allowedCommitFiles = [...historyFiles, "apps/zmi-bi-web/data/metadata.json", "apps/zmi-bi-web/data/zmi_market_unified.csv",
+        observationExport];
       run("git", ["add", "--", ...allowedCommitFiles]);
       if (!assertCachedScope(report, allowedCommitFiles)) { finishReport(report); process.exitCode = 1; return; }
       const commit = run("git", ["commit", "-m", `Run Booking market recrawl batch ${batchIndex}`]);

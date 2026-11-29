@@ -45,3 +45,33 @@ button,select,input{font:inherit}button{cursor:pointer}.page{max-width:1480px;ma
 .row-detail[open] summary{margin-bottom:6px}
 .data-guide{margin:0 0 10px;padding-left:18px;font-size:13px;line-height:1.8;color:var(--text);font-weight:650}
 .data-guide li{margin-bottom:4px}
+
+.market-map{--map-ink:#102f33;--map-sub:#416164;--map-line:#d8e6e5;--map-accent:#087f76;background:#fff;color:var(--map-ink);border:1px solid var(--map-line);border-radius:22px;padding:clamp(14px,3vw,30px);margin:0 0 18px;box-shadow:0 12px 30px #143c3510;min-width:0}
+.market-map [hidden]{display:none!important}
+.market-map-heading{display:flex;align-items:end;justify-content:space-between;gap:12px 24px;flex-wrap:wrap;margin-bottom:18px}
+.market-map-heading h2{font-size:clamp(23px,3vw,34px);line-height:1.18;margin:0 0 7px;letter-spacing:.01em}
+.market-map-heading p{margin:0;color:var(--map-sub);font-size:13px}
+.market-map-heading .market-map-summary{font-variant-numeric:tabular-nums;font-weight:750;color:var(--map-ink);font-size:12px}
+.market-map-tools,.market-map-actions,.market-map-key,.market-map-inspect,.market-map-facility-key{display:flex;align-items:end;gap:8px;flex-wrap:wrap;min-width:0}
+.market-map-tools label,.market-map-inspect label{display:grid;gap:4px;color:var(--map-sub);font-size:12px;font-weight:700}
+.market-map-tools input,.market-map-tools select,.market-map-inspect input{min-height:44px;border:1px solid var(--map-line);background:#fff;border-radius:9px;padding:0 9px;color:var(--map-ink);min-width:0}
+.market-map-tools button,.market-map-inspect button,.market-map-details button{border-color:var(--map-line);color:var(--map-ink);border-radius:9px}
+.market-map-key{justify-content:space-between;align-items:center;margin-top:16px;margin-bottom:7px;color:var(--map-sub);font-size:12px}
+.market-map-facilities summary{cursor:pointer;font-weight:750}
+.market-map-facility-key{padding:6px 0 0;gap:6px 13px}
+.market-map-facility-key span{white-space:nowrap}
+.market-map-key i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-inline:2px}
+.market-map-age i:nth-of-type(1){background:hsl(175 68% 78%)}.market-map-age i:nth-of-type(2){background:hsl(175 68% 56%)}.market-map-age i:nth-of-type(3){background:hsl(175 68% 34%)}
+.market-map-plot{position:relative;background:#f7fbfa;border:1px solid var(--map-line);border-radius:14px;overflow:hidden}
+#marketMapCanvas{display:block;width:100%;height:clamp(320px,43vw,510px);touch-action:pan-y;cursor:crosshair}
+#marketMapCanvas:focus-visible{outline:2px solid var(--map-accent);outline-offset:-4px}
+.market-map-nav{position:absolute;right:10px;top:8px;display:flex;gap:3px}
+.market-map-nav button{display:grid;place-items:center;background:#fff;color:var(--map-ink);border:1px solid var(--map-line);border-radius:8px;width:36px;height:36px;font-size:20px;line-height:1}
+.market-map-nav button:hover{background:#e7f4f2}
+.market-map-tooltip{pointer-events:none;position:absolute;z-index:1;background:var(--map-ink);color:#fff;font-size:12px;padding:5px 9px;border-radius:7px;max-width:calc(100% - 18px);white-space:normal}
+.market-map-help{font-size:12px;margin:8px 0 12px;color:var(--map-sub)}
+.market-map-details{margin-top:12px;border-top:1px solid var(--map-line);padding-top:10px}
+.market-map-details p{margin:0 0 7px;font-weight:750}
+.market-map-detail-row{display:grid;grid-template-columns:minmax(10ch,1fr) minmax(8ch,.6fr) minmax(18ch,1fr);gap:5px 12px;align-items:baseline;padding:9px 0;border-bottom:1px solid var(--map-line)}
+.market-map-detail-row small{grid-column:1/-1;color:var(--map-sub);font-size:12px}.market-map-details .market-map-actions{margin-top:10px}
+@media(max-width:600px){.market-map{border-radius:16px}.market-map-tools label{flex:1 1 125px}.market-map-tools .market-map-actions{flex:1 1 160px}.market-map-nav button{width:40px;height:40px}.market-map-detail-row{grid-template-columns:minmax(8ch,1fr) auto}.market-map-detail-row time{grid-column:1/-1;font-size:12px}}

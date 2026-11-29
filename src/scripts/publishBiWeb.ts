@@ -7,8 +7,10 @@
 // appends/syncs/refreshes/emits pricing/PMS.
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { MARKET_PRICE_OBSERVATIONS_FILE, MARKET_PRICE_OBSERVATIONS_SCHEMA } from "../services/marketPriceObservationsExport";
 
 const APP_DIR = "apps/zmi-bi-web";
 const DATA_DIR = `${APP_DIR}/data`;
@@ -61,7 +63,8 @@ function run(): void {
   const csvPath = resolve(DATA_DIR, "zmi_market_unified.csv");
   const metaPath = resolve(DATA_DIR, "metadata.json");
   const indexPath = resolve(APP_DIR, "index.html");
-  const missing = [csvPath, metaPath, indexPath].filter((p) => !existsSync(p));
+  const marketPath = resolve(DATA_DIR, MARKET_PRICE_OBSERVATIONS_FILE);
+  const missing = [csvPath, metaPath, indexPath, marketPath].filter((p) => !existsSync(p));
   if (missing.length > 0) {
     console.log("decision=bi_web_publish_artifacts_missing");
     console.log(`missing=${missing.join(",")}`);
@@ -71,6 +74,15 @@ function run(): void {
   const meta = JSON.parse(readFileSync(metaPath, "utf8")) as { unified_rows?: number };
   if ((meta.unified_rows ?? 0) <= 0) {
     console.log("decision=bi_web_publish_empty_dataset");
+    process.exitCode = 1;
+    return;
+  }
+  const { schema, manifest, properties, conditions, observed } = JSON.parse(readFileSync(marketPath, "utf8"));
+  if (schema !== MARKET_PRICE_OBSERVATIONS_SCHEMA || !Array.isArray(observed) || !observed.length ||
+      observed.length !== manifest?.points ||
+      createHash("sha256").update(JSON.stringify({ properties, conditions, observed })).digest("hex") !== manifest.observationsSha256 ||
+      !(exp.stdout ?? "").includes(`price_observation_sha256=${manifest.observationsSha256}\n`)) {
+    console.log("decision=bi_web_publish_observations_unverified");
     process.exitCode = 1;
     return;
   }
