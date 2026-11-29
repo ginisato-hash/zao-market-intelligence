@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest';
+import { analyzeZaoBroadMarketIndex } from '../src/services/zaoBroadMarketIndex';
+import { buildRowHash } from '../src/services/localHistorySchemaDesign';
+import { digest } from '../src/services/marketRowPriceQuality';
+import {
+    canonicalListingRowSetSha256, listingPropertyAliases, type ListingAttempt, type ListingCanonicalRow,
+} from '../src/services/observedListingRelative';
+
+const NOW = '2026-11-01T04:00:00Z';
+const dates = ['2027-01-06', '2027-01-07', '2027-01-08', '2027-01-09'];
+const properties = { a: 10_000, b: 20_000, c: 30_000, d: 40_000 };
+const CURRENT = '2026-11-01T03:00:00Z', REFERENCE = '2026-10-29T03:00:00Z';
+const reports = new Map<string, Record<string, unknown>>();
+
+function fixtureRow(property: keyof typeof properties, date: string, observedAt: string, multiplier: number, extra: Record<string, string> = {}) {
+    const stayEnd = new Date(Date.parse(date) + 86_400_000).toISOString().slice(0, 10);
+    const slug = extra.source_slug_or_code ?? property;
+    const slot = observedAt === REFERENCE ? '20261029_120000' : observedAt === CURRENT ? '20261101_120000' : '20261101_140000';
+    const runId = 'auto_runner_market_refresh_rotating_' + slot;
+    const amount = properties[property] * multiplier;
+    const raw: Record<string, string> = {
+        source: 'booking', source_phase: 'test', collector_stage: 'test', canonical_property_name: 'Fixture ' + property,
+        source_slug_or_code: slug, source_property_id: property, checkin: date, checkout: stayEnd,
+        collected_at_jst: observedAt, collected_date_jst: observedAt.slice(0, 10), stay_scope: '2_adults_1_room_1_night',
+        availability_status: 'available_price_basis', sold_out_status: 'not_sold_out',
+        source_primary_price: String(amount), normalized_total_price: String(amount), basis_confidence: 'B',
+        source_classification: 'booking_assumed_room_only_two_person_standard', is_price_usable_for_dp_directional: 'true',
+        property_identity_match: 'true', group_adults: '2', group_children: '0', no_rooms: '1', stay_nights: '1',
+        currency: 'JPY', warning_flags: 'room_basis=confirmed_two_person_standard_room',
+        normalized_total_price_basis: 'visible_booking_price_directional_only',
+        source_tax_or_fee_classification: 'official_visible_adder_not_available',
+        debug_artifact_path: '/fixture/auto-runner-market-refresh-rotating/' + slot + '/booking/' + slug, ...extra,
+    };
+    raw.row_id = [observedAt, slug, date].join('|');
+    raw.row_hash = buildRowHash({
+        source: raw.source!, sourcePhase: raw.source_phase!, collectorStage: raw.collector_stage!,
+        canonicalPropertyName: raw.canonical_property_name!, sourceSlugOrCode: slug, sourcePropertyId: property,
+        checkin: date, checkout: stayEnd, stayScope: raw.stay_scope!, collectedDateJst: raw.collected_date_jst!,
+        availabilityStatus: raw.availability_status!, soldOutStatus: raw.sold_out_status!, normalizedTotalPrice: amount,
+        basisConfidence: raw.basis_confidence!, sourceClassification: raw.source_classification!,
+        isPriceUsableForDpDirect: false, isPriceUsableForDpDirectional: true, isPriceExcludedFromDp: false,
+    });
+    const report = reports.get(runId) ?? {
+        run_id: runId, generated_at_jst: observedAt, dry_run: false, decision: 'rotating_market_refresh_success',
+        rate_cell_evidence: { captures: [] as object[] },
+    };
+    const captures = (report.rate_cell_evidence as { captures: object[] }).captures;
+    captures.push({ propertySlug: slug, stayDate: date, attemptedNetwork: true, completedAt: observedAt, pageFinalBlockStateVerified: true });
+    reports.set(runId, report);
+    return { rowId: raw.row_id, rowHash: raw.row_hash, mirrorRowHash: raw.row_hash, raw, quarantineReason: null };
+}
+
+function analyze(rows: ListingCanonicalRow[], attempts: ListingAttempt[] = []) {
+    const sourceSnapshot = {
+        schema: 'OBSERVED_LISTING_CANONICAL_INPUT_MANIFEST_V1' as const, asOf: NOW,
+        canonicalRowSetSha256: canonicalListingRowSetSha256(rows), attemptSetSha256: digest(attempts),
+        canonicalRows: rows.length, targetDates: dates, attempts, propertyAliases: listingPropertyAliases(rows),
+        producerCodeSha256s: [digest('producer')], producerSetSha256: digest([digest('producer')]), sourceFiles: [],
+        attemptCoverage: { from: '2026-10-26', through: '2026-11-01', missingAttemptFiles: [] },
+    };
+    return analyzeZaoBroadMarketIndex({
+        rows, attempts, reports, sourceSnapshot, sourceSnapshotSha256: digest(sourceSnapshot), asOf: NOW,
+        baselineBundleSha256: digest('bundle'),
+        policy: { version: 'test', maxCurrentAgeHours: 48, maxComparisonAgeHours: 168, minProperties: 3,
+            validForMinutes: 120, productionAccepted: false },
+    });
+}
+
+function fixtures(multipliers: readonly number[]) {
+    reports.clear();
+    const basis = dates.slice(1).flatMap(date => (['a', 'b', 'c', 'd'] as const)
+        .map(property => fixtureRow(property, date, REFERENCE, 1)));
+    const reference = (['a', 'b', 'c'] as const).map(property => fixtureRow(property, dates[0]!, REFERENCE, 1));
+    const present = (['b', 'c', 'd'] as const).map((property, i) =>
+        fixtureRow(property, dates[0]!, CURRENT, multipliers[i]!));
+    return [...basis, ...reference, ...present];
+}
+
+describe('Zao normalized regional listing curve', () => {
+    it('uses equal facility votes and admits a directional cross section with only two same-date matches', () => {
+        const result = analyze(fixtures([1.1, 1.1, 1.1]));
+        const day = result.days[0]!;
+        expect(day.status).toBe('SUPPORTED_CHANGE');
+        expect(day.referenceLevel).toBe(1);
+        expect(day.relativeIndex).toBeCloseTo(1.1);
+        expect(day.sensitivity.commonCount).toBe(2);
+        expect(day.current.map(p => p.amountJpy)).toEqual([22_000, 33_000, 44_000]);
+        expect(result.priceAuthority).toBe(false);
+    });
+
+    it('preserves neutral and refuses a direction sensitive to a facility entering or dropping out', () => {
+        expect(analyze(fixtures([1, 1, 1])).days[0]?.status).toBe('SUPPORTED_NEUTRAL');
+        const mixed = analyze(fixtures([0.8, 1.05, 1.01])).days[0]!;
+        expect(mixed.status).toBe('Y_ONLY');
+        expect(mixed.reasons).toContain('COMPOSITION_SENSITIVITY_DIRECTION_UNVERIFIED');
+        const offsetting = analyze(fixtures([0.8, 1, 1.2])).days[0]!;
+        expect(offsetting.relativeIndex).toBe(1);
+        expect(offsetting.status).toBe('Y_ONLY');
+    });
+
+    it('does not use future rows, a mismatched current cohort, or a newer unreconciled attempt', () => {
+        const rows = fixtures([1.1, 1.1, 1.1]), original = analyze(rows);
+        const future = fixtureRow('d', dates[0]!, '2026-11-01T05:00:00Z', 5);
+        expect(analyze([...rows, future]).days).toEqual(original.days);
+        const blocked = analyze(rows, [{ propertyId: 'b', stayDate: dates[0]!,
+            attemptedAt: '2026-11-01T03:01:00Z', completedObservationRowId: null }]).days[0]!;
+        expect(blocked.current.map(p => p.propertyId)).toEqual(['c', 'd']);
+        expect(blocked.status).toBe('Y_ONLY');
+        const altered = rows.find(r => r.raw.source_slug_or_code === 'd' && r.raw.collected_at_jst === CURRENT)!;
+        altered.raw.source_tax_or_fee_classification = 'different_verified_tax_label';
+        expect(analyze(rows).days[0]?.failures).toMatchObject({ FACILITY_COHORT_BASELINE_UNSUPPORTED: 1 });
+    });
+});
