@@ -35,31 +35,6 @@ describe('same-stay decision groups inside existing regional quotas',()=>{
   x.states=[0,1].map(n=>({source:'booking',propertySlug:'new-property-'+n,stayDate:'2027-01-10',lastAttemptAt:recent,lastUsableAt:recent,usableBasisVersion:OBSERVED_LISTING_RELATIVE_V1,retryAfter:null,comparisonRequired:true}));
   const p=planRegionalQuoteRotation(x),g=p.decisionGroups.find(g=>g.stayDate==='2027-01-10');expect(g?.knownUsableProperties).toBe(2);expect(g?.selectedProperties.length).toBeGreaterThanOrEqual(1);expect(g?.selectedProperties.some(s=>s==='new-property-0'||s==='new-property-1')).toBe(false);
  });
- it('uses the remaining quota to complete the nearest reachable set of independent comparisons first',()=>{
-  const closer='2027-02-09',farther='2027-01-10';
-  const x={...grouped(),caps:{...caps,total_pages_per_run:8,booking_pages_per_run:8},
-   needs:[...grouped().needs,{...needs[0]!,stayDate:closer,priceDecisionEligible:true}]};
-  const observed=(property:number,stayDate:string,hours:number,comparisonRequired:boolean):UsefulQuoteState=>{
-   const observedAt=new Date(Date.parse(now)-hours*3600000).toISOString();
-   return {source:'booking',propertySlug:'new-property-'+property,stayDate,lastAttemptAt:observedAt,lastUsableAt:observedAt,
-    usableBasisVersion:OBSERVED_LISTING_RELATIVE_V1,retryAfter:null,comparisonRequired};
-  };
-  x.states=[
-   observed(0,farther,34,true),observed(1,farther,34,true),observed(2,farther,34,true),
-   observed(3,closer,30,false),observed(4,closer,30,false),observed(5,closer,26,true),observed(6,closer,25,true),
-  ];
-  const p=planRegionalQuoteRotation(x);
-  const prioritized=p.selected.filter(t=>t.reason_codes.includes('PRICE_DECISION_COMPARISON_COMPLETION_PRIORITY'));
-  expect(p.decisionGroups[0]?.stayDate).toBe(closer);
-  expect(prioritized[0]?.stay_date).toBe(closer);
-  expect(prioritized.filter(t=>t.stay_date===closer).map(t=>t.property_slug)).toEqual(['new-property-5']);
-  expect(p.coverageSelected).toBe(4);
-  expect(p.selected).toHaveLength(8);
-  x.states[5]=observed(5,closer,23,true);
-  x.states[6]=observed(6,closer,23,true);
-  const cooled=planRegionalQuoteRotation(x);
-  expect(cooled.selected.some(t=>t.stay_date===closer&&['new-property-5','new-property-6'].includes(t.property_slug))).toBe(false);
- });
 });
 describe('regional Booking-primary registry and fair rotation',()=>{
  it('retains official/unknown/unmapped/own facilities rather than declaring complete from OTA mappings',()=>{const r=buildRegionalRegistry([REGIONAL_OFFICIAL_DISCOVERY]);expect(r.counts.registeredCandidates).toBeGreaterThan(40);expect(r.properties.some(p=>p.canonicalName==='Forest Inn SANGORO')).toBe(true);expect(r.properties.some(p=>p.canonicalName==='JURIN')).toBe(true);expect(r.properties.filter(p=>p.own).length).toBeGreaterThan(0);expect(r.allLegalFacilitiesDiscovered).toBe(false);expect(r.counts.twoPersonVerified).toBe(0);});
