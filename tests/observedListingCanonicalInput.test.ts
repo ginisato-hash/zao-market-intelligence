@@ -29,6 +29,19 @@ it('normal final-report + exact-mirror publication uses the shared writer exclus
 
 it('publication diagnostics never turn an already successful collector into an exception',()=>{const status=recordNormalObservedListingDiagnostic({ZMI_OBSERVED_LISTING_ENABLED:'1'},{root:'/missing',runId:'bad',reportPath:'bad',dbPath:'bad',mirrorExact:true},()=>{throw Object.assign(new Error('exists'),{code:'EEXIST'});});expect(status.status).toBe('LISTING_DIAGNOSTIC_SAVE_UNVERIFIED');});
 
+it('publishes the current broad index only with the completed companion and exact request',()=>{
+ const {f,env,runId,reportPath,sha}=publisherFixture();
+ const result=recordNormalObservedListing(env,{...f,runId,reportPath,mirrorExact:true});
+ expect(result).toMatchObject({status:'NORMAL_OBSERVED_LISTING_PUBLISHED',broadStatus:'PUBLISHED'});
+ const directory=join(f.root,'.data/market-listing',sha),current=JSON.parse(readFileSync(join(directory,'current.json'),'utf8'));
+ const done=JSON.parse(readFileSync(join(directory,'listing_completed_'+current.publicationSha256+'.json'),'utf8'));
+ const {broadPublicationSha256,...broad}=JSON.parse(readFileSync(join(directory,'listing_broad_'+current.publicationSha256+'.json'),'utf8'));
+ expect(digest(broad)).toBe(broadPublicationSha256);
+ expect(broad).toMatchObject({publicationSha256:current.publicationSha256,requestSha256:f.request.requestSha256,priceAuthority:false,
+  index:{asOf,sourceSnapshotSha256:current.sourceSnapshotSha256,days:[{date,status:'Y_ONLY'}]}});
+ expect(Date.parse(broad.completedAt)).toBeGreaterThanOrEqual(Date.parse(done.completedAt));
+});
+
 it('a real close followed by an exception cannot publish a completed receipt or escape to the collector',()=>{const {f,env,runId,reportPath,sha}=publisherFixture(),actual=Database.prototype.close;const spy=vi.spyOn(Database.prototype,'close').mockImplementation(function(this:Database.Database){actual.call(this);throw Error('SYNTHETIC_CLOSE_FAILURE');});try{const r=recordNormalObservedListing(env,{...f,runId,reportPath,mirrorExact:true});expect(r.status).toBe('LISTING_PUBLICATION_CLEANUP_UNVERIFIED');const p=JSON.parse(readFileSync(join(f.root,'.data/market-listing',sha,'current.json'),'utf8'));expect(existsSync(join(f.root,'.data/market-listing',sha,'listing_completed_'+p.publicationSha256+'.json'))).toBe(false);}finally{spy.mockRestore();}});
 
 it('untracked legacy configuration refuses publication while leaving normal collector inputs untouched',()=>{const {f,env,runId,reportPath,sha}=publisherFixture(),before=readFileSync(f.dbPath);expect(recordNormalObservedListing({...env,ZMI_USEFUL_QUOTES_ENABLED:'0'},{...f,runId,reportPath,mirrorExact:true}).status).toContain('UNVERIFIED');expect(existsSync(join(f.root,'.data/market-listing',sha,'current.json'))).toBe(false);expect(readFileSync(f.dbPath).equals(before)).toBe(true);});

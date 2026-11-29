@@ -33,7 +33,7 @@ type Input = {
 };
 
 /**
- * Diagnostic index over an already validated canonical snapshot. Recency and
+ * Index over an already validated canonical snapshot. Recency and
  * attempt state are rebuilt at each endpoint. The prior JST day boundary
  * fixes the reference. Observations cannot enter both cross sections.
  */
@@ -140,6 +140,7 @@ export function analyzeZaoBroadMarketIndex(input: Input) {
         }
         return {
             date: group.date, propertyId: group.propertyId, groupKey: group.groupKey,
+            requestAlias: current.h.property_id, sourcePropertyId: current.x.raw.source_property_id || current.h.property_id,
             cohort: current.cohort, unknown: current.unknown.length > 0, amountJpy: current.amount,
             observedAt: current.h.observed_at, rowId: current.x.rowId,
             rowHash: current.x.rowHash, rawRecordSha256: diagnostic.currentRawRecordSha256,

@@ -1,7 +1,7 @@
 // Only the existing normal collector calls this AFTER saving its final report and verifying exact mirror.
 // Default OFF. Listing publication is data only and is independent of strict fixed-product QUALITY enablement.
 import Database from 'better-sqlite3';
-import {constants,openSync,closeSync,writeFileSync,fsyncSync,realpathSync,mkdirSync,existsSync,renameSync,lstatSync,fstatSync,unlinkSync} from 'node:fs';
+import {constants,openSync,closeSync,writeFileSync,fsyncSync,realpathSync,mkdirSync,existsSync,renameSync,linkSync,lstatSync,fstatSync,unlinkSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import {z} from 'zod';
@@ -35,7 +35,7 @@ export function observedListingFailureCode(error:unknown):string{
 /** No retries, repairs or fallback CSVs. Failure leaves previous expiry/attempt invalidations intact. */
 export function recordNormalObservedListing(env:Record<string,string|undefined>,i:{root:string;runId:string;reportPath:string;dbPath:string;mirrorExact:boolean;selectedRequestCurrent?:()=>boolean}){
  if(env['ZMI_OBSERVED_LISTING_ENABLED']!=='1')return {status:'DISABLED' as const};
- let complete:(()=>void)|undefined;
+ let complete:(()=>void)|undefined,completeBroad:(()=>void)|undefined;
  let stage='PRECONDITIONS';
  let lock:Database.Database|undefined,cleanupFailed=false,result:Record<string,unknown>={status:'LISTING_UNVERIFIED_PREVIOUS_EXPIRY_AND_ATTEMPT_GUARDS_RETAINED'};
  try{
@@ -52,7 +52,7 @@ export function recordNormalObservedListing(env:Record<string,string|undefined>,
   if(i.selectedRequestCurrent?.()===false||selected?.requestSha256!==request.requestSha256||
      (selected.requestValidation!==undefined&&selected.requestValidation?.rawSha256!==snapshot.rawSha256))throw Error('LISTING_NORMAL_REQUEST_CHANGED');
   stage='LOCK';const lockPath=historyWriterLockPath(join(i.root,'.data/history'));if(realpathSync(lockPath)!==lockPath)throw Error('LISTING_HISTORY_LOCK_ALIAS');lock=new Database(lockPath,{fileMustExist:true,timeout:0});lock.exec('BEGIN IMMEDIATE');
-  stage='CANONICAL_INPUT';const captured=captureObservedListingCanonicalInput({root:i.root,dbPath:i.dbPath,request,asOf,policy:cfg.policy,producerCodeSha256s:[producer.codeSha256],quarantine:cfg.quarantine,normalRun:{runId:i.runId,reportRawSha256:rawSha(reportBytes),producerObservationSha256:observationSha256,mirrorExactVerified:true}});
+  stage='CANONICAL_INPUT';const captured=captureObservedListingCanonicalInput({root:i.root,dbPath:i.dbPath,request,asOf,policy:cfg.policy,producerCodeSha256s:[producer.codeSha256],quarantine:cfg.quarantine,broadIndexProduction:true,normalRun:{runId:i.runId,reportRawSha256:rawSha(reportBytes),producerObservationSha256:observationSha256,mirrorExactVerified:true}});
   stage='OUTPUT_DIRECTORY';const directory=join(i.root,'.data/market-listing',expected);for(const d of [join(i.root,'.data/market-listing'),directory]){mkdirSync(d,{recursive:true,mode:0o700});if(realpathSync(d)!==d)throw Error('LISTING_OUTPUT_ALIAS');}
   stage='PRIOR_POINTER';const current=join(directory,'current.json'),before=existsSync(current)?bounded(current,65536):null;
   if(before){const p=pointerSchema.parse(JSON.parse(before.toString())),{publicationSha256,...b}=p;if(p.configSha256!==expected||digest(b)!==publicationSha256||digest([...new Set(p.producerCodeSha256s)].sort())!==p.producerSetSha256||p.producerCodeSha256s.some(c=>!cfg.acceptedProducerCodes.includes(c))||Date.parse(p.generatedAt)>Date.parse(asOf))throw Error('LISTING_PRIOR_POINTER_UNVERIFIED');const completed=completionSchema.parse(JSON.parse(bounded(join(directory,'listing_completed_'+publicationSha256+'.json'),65536).toString())),{completionSha256,...c}=completed;if(completed.publicationSha256!==publicationSha256||completed.artifactSha256!==p.artifactSha256||Date.parse(completed.completedAt)<Date.parse(p.generatedAt)||Date.parse(completed.completedAt)>Date.parse(asOf)||digest(c)!==completionSha256)throw Error('LISTING_PRIOR_COMPLETION_UNVERIFIED');}
@@ -66,10 +66,35 @@ export function recordNormalObservedListing(env:Record<string,string|undefined>,
   finally{if(fd!==undefined){try{if(existsSync(temp)){const a=lstatSync(temp),b=fstatSync(fd);if(a.dev===b.dev&&a.ino===b.ino)unlinkSync(temp);}}finally{closeSync(fd);}}}
   complete=()=>{if(!bounded(current,65536).equals(pointer))throw Error('LISTING_POINTER_CHANGED_BEFORE_COMPLETION');const b={schema:'OBSERVED_LISTING_PUBLICATION_COMPLETED_V1',publicationSha256:digest(body),artifactSha256:captured.artifact.artifactSha256,completedAt:new Date().toISOString(),status:'VERIFIED',snapshotVerifiedBeforeRelease:true,writerLockReleased:true};immutable('listing_completed_'+digest(body)+'.json',{...b,completionSha256:digest(b)},65536,()=>{if(!bounded(current,65536).equals(pointer))throw Error('LISTING_POINTER_CHANGED_BEFORE_COMPLETION');});};
   result={status:'NORMAL_OBSERVED_LISTING_PUBLISHED' as const,evidenceKind:captured.artifact.evidenceKind,artifactSha256:captured.artifact.artifactSha256,sourceSnapshotSha256:captured.manifest.sourceSnapshotSha256,publicationSha256:digest(body),supportedDays:captured.artifact.days.filter(d=>d.eligible).length,priceAuthority:false};
+  const index=captured.broadIndex;
+  if(index)completeBroad=()=>{
+   const publicationSha256=digest(body),completedAt=new Date().toISOString();
+   const broad={
+    schema:'ZAO_BROAD_MARKET_INDEX_PUBLICATION_V1',publicationSha256,completedAt,expiresAt:captured.artifact.expiresAt,
+    configSha256:expected,analysisPolicySha256:body.analysisPolicySha256,producerSetSha256:body.producerSetSha256,
+    requestSha256:request.requestSha256,graphSha256:request.source.graphSha256,canonicalRowSetSha256:captured.manifest.canonicalRowSetSha256,
+    attemptSetSha256:captured.manifest.attemptSetSha256,priceAuthority:false,index,
+   };
+   const sourceCurrent=()=>{if(!bounded(current,65536).equals(pointer)||!snapshot.isCurrent()||i.selectedRequestCurrent?.()===false||
+    assertAcceptedTwoPersonProducer(sourceEnv).codeSha256!==producer.codeSha256||!bounded(path,65536).equals(configBytes)||
+    Date.now()-Date.parse(asOf)>60000||Date.now()>=Date.parse(request.expiresAt))throw Error('LISTING_SOURCE_CHANGED');};
+   const bytes=Buffer.from(JSON.stringify({...broad,broadPublicationSha256:digest(broad)})+'\n');
+   if(bytes.length>4*1024*1024)throw Error('LISTING_OUTPUT_BUDGET');
+   const target=join(directory,'listing_broad_'+publicationSha256+'.json'),temporary=join(directory,'.tmp-'+randomUUID());
+   sourceCurrent();
+   const owned=openSync(temporary,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o400);
+   try{
+    writeFileSync(owned,bytes);fsyncSync(owned);sourceCurrent();linkSync(temporary,target);dirSync();
+   }finally{try{const a=lstatSync(temporary),b=fstatSync(owned);if(a.dev===b.dev&&a.ino===b.ino)unlinkSync(temporary);}finally{closeSync(owned);}}
+   if(!bounded(target,4*1024*1024).equals(bytes))throw Error('LISTING_IMMUTABLE_READBACK');
+   result={...result,broadStatus:'PUBLISHED',broadIndexSha256:index.indexSha256,broadSupportedDays:index.days.filter(d=>d.status!=='Y_ONLY').length};
+  };
  }catch(error){result={status:'LISTING_UNVERIFIED_PREVIOUS_EXPIRY_AND_ATTEMPT_GUARDS_RETAINED',failureStage:stage,failureCode:observedListingFailureCode(error)};}
  finally{if(lock){try{if(lock.inTransaction)lock.exec('ROLLBACK');}catch{cleanupFailed=true;}try{lock.close();}catch{cleanupFailed=true;}}}
  if(cleanupFailed)return {status:'LISTING_PUBLICATION_CLEANUP_UNVERIFIED',failureStage:'CLEANUP',failureCode:'LOCK_CLEANUP_UNVERIFIED',priceAuthority:false};
  if(complete)try{complete();}catch(error){return {status:'LISTING_PUBLICATION_COMPLETION_UNVERIFIED',failureStage:'COMPLETION',failureCode:observedListingFailureCode(error),priceAuthority:false};}
+ if(complete)try{if(!completeBroad)result={...result,broadStatus:'INDEX_UNAVAILABLE'};else completeBroad();}
+ catch(error){result={...result,broadStatus:'PUBLICATION_UNVERIFIED',broadFailureCode:observedListingFailureCode(error)};}
  return result;
 }
 /** Publication diagnostics cannot change the already-final collector result. */
