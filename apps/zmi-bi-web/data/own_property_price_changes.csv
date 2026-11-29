@@ -160,7 +160,6 @@ own_property,miuraya,三浦屋 / Miuraya,booking,2026-11-19,18000,16200,-1800,-0
 own_property,miuraya,三浦屋 / Miuraya,booking,2026-11-26,18000,16200,-1800,-0.1,down,2026-11-18T13:35:05+09:00,2026-11-25T04:00:06+09:00
 own_property,miuraya,三浦屋 / Miuraya,booking,2026-11-29,18540,16686,-1854,-0.1,down,2026-11-19T13:35:05+09:00,2026-11-26T02:00:13+09:00
 own_property,miuraya,三浦屋 / Miuraya,booking,2026-12-01,19080,17172,-1908,-0.1,down,2026-11-20T13:35:06+09:00,2026-11-25T18:00:07+09:00
-own_property,miuraya,三浦屋 / Miuraya,booking,2026-12-02,19080,17172,-1908,-0.1,down,2026-11-21T13:35:06+09:00,2026-11-26T04:00:07+09:00
 own_property,miuraya,三浦屋 / Miuraya,booking,2026-12-07,19843,19080,-763,-0.0385,down,2026-11-23T13:35:00+09:00,2026-11-27T04:00:06+09:00
 own_property,miuraya,三浦屋 / Miuraya,booking,2026-12-08,19080,17172,-1908,-0.1,down,2026-11-24T13:35:06+09:00,2026-11-28T02:00:03+09:00
 own_property,miuraya,三浦屋 / Miuraya,booking,2026-12-11,30429,83375,52946,1.74,up,2026-11-04T06:00:06+09:00,2026-11-14T14:00:06+09:00
@@ -193,7 +192,7 @@ own_property,kiraku,喜らく / ZAO SPA HOTEL Kiraku,booking,2027-02-02,66456,71
 own_property,miuraya,三浦屋 / Miuraya,booking,2027-02-05,34776,51507,16731,0.4811,up,2026-11-07T02:00:06+09:00,2026-11-29T02:00:06+09:00
 own_property,miuraya,三浦屋 / Miuraya,booking,2027-02-06,56974,61443,4469,0.0784,up,2026-11-17T16:00:05+09:00,2026-11-29T04:00:06+09:00
 own_property,kiraku,喜らく / ZAO SPA HOTEL Kiraku,booking,2027-02-09,68356,71774,3418,0.05,up,2026-10-25T10:00:06+09:00,2026-10-27T16:00:06+09:00
-own_property,kiraku,喜らく / ZAO SPA HOTEL Kiraku,booking,2027-02-13,71410,100894,29484,0.4129,up,2026-10-27T18:00:05+09:00,2026-11-17T16:00:05+09:00
+own_property,kiraku,喜らく / ZAO SPA HOTEL Kiraku,booking,2027-02-13,100894,103919,3025,0.03,up,2026-11-17T16:00:05+09:00,2026-11-29T16:00:06+09:00
 own_property,kiraku,喜らく / ZAO SPA HOTEL Kiraku,booking,2027-02-14,48506,71774,23268,0.4797,up,2026-10-25T14:00:06+09:00,2026-10-27T20:00:06+09:00
 own_property,kiraku,喜らく / ZAO SPA HOTEL Kiraku,booking,2027-02-16,66456,44676,-21780,-0.3277,down,2026-10-25T14:00:06+09:00,2026-10-27T20:00:06+09:00
 own_property,kiraku,喜らく / ZAO SPA HOTEL Kiraku,booking,2027-02-17,71774,46912,-24862,-0.3464,down,2026-10-25T16:00:05+09:00,2026-10-27T22:00:06+09:00
