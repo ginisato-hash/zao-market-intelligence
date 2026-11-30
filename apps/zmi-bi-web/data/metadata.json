@@ -1,7 +1,7 @@
 {
-  "generated_at_jst": "2026-11-30T21:10:06+09:00",
-  "latest_collected_at_jst": "2026-11-30T20:00:06+09:00",
-  "history_rows_total": 89623,
+  "generated_at_jst": "2026-11-30T23:10:06+09:00",
+  "latest_collected_at_jst": "2026-11-30T22:00:05+09:00",
+  "history_rows_total": 89625,
   "latest_observation_rows": 10577,
   "unified_rows": 5635,
   "unified_rows_before_retention": 8165,
@@ -60,11 +60,11 @@
   "availability_rate_policy": "ota_unavailable_rate=sold_out/(available+sold_out); data_missing_rate=(not_found+failed+excluded)/total; not_found/failed/excluded never counted as sold_out",
   "price_movement_rows": 9726,
   "dp_pressure_rows": 288,
-  "price_movement_own_property_rows": 11322,
+  "price_movement_own_property_rows": 11324,
   "price_movement_latest_collected_at_jst": "2026-11-30T20:00:06+09:00",
   "dp_pressure_latest_collected_at_jst": "2026-11-30T20:00:06+09:00",
   "price_movement_policy": "inventory/DP pressure proxy; latest-vs-previous comparable observations within one source; own properties excluded; room-only two-person standard high/medium confidence only",
-  "own_miuraya_price": 63640,
+  "own_miuraya_price": 101242,
   "own_kiraku_price": 58226,
   "own_property_price_status": [
     {
@@ -110,8 +110,8 @@
       "status": "warning"
     }
   ],
-  "competitor_vs_own_price_gap": -44103,
-  "priority_competitor_vs_own_price_gap": -44103,
+  "competitor_vs_own_price_gap": -62904,
+  "priority_competitor_vs_own_price_gap": -62904,
   "priority_competitor_price_changes_count": 359,
-  "own_property_price_changes_count": 199
+  "own_property_price_changes_count": 198
 }
