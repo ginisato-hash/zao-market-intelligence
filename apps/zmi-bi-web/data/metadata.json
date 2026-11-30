@@ -1,12 +1,12 @@
 {
-  "generated_at_jst": "2026-11-30T23:10:06+09:00",
-  "latest_collected_at_jst": "2026-11-30T22:00:05+09:00",
-  "history_rows_total": 89625,
-  "latest_observation_rows": 10577,
-  "unified_rows": 5635,
-  "unified_rows_before_retention": 8165,
+  "generated_at_jst": "2026-12-01T01:10:06+09:00",
+  "latest_collected_at_jst": "2026-12-01T00:00:01+09:00",
+  "history_rows_total": 89669,
+  "latest_observation_rows": 10585,
+  "unified_rows": 5259,
+  "unified_rows_before_retention": 8173,
   "distinct_properties": 28,
-  "distinct_checkins": 287,
+  "distinct_checkins": 273,
   "sources_included": [
     "booking",
     "jalan",
@@ -14,11 +14,10 @@
   ],
   "data_policy": "ZMI history only. All sources unified. No external data.",
   "period_retention_policy": "current_or_next_period_plus_3_previous_periods_and_all_future_periods",
-  "current_period_key_jst": "2026-11_late",
-  "default_period_key": "2026-11_late",
+  "current_period_key_jst": "2026-12_early",
+  "default_period_key": "2026-12_early",
   "retention_previous_periods": 3,
   "retained_period_keys": [
-    "2026-10_early",
     "2026-10_late",
     "2026-11_early",
     "2026-11_late",
@@ -45,26 +44,26 @@
     "2028-03_early",
     "2028-04_early"
   ],
-  "dropped_past_period_keys_count": 9,
-  "dropped_past_rows_count": 2530,
+  "dropped_past_period_keys_count": 10,
+  "dropped_past_rows_count": 2914,
   "availability_breakdown": {
-    "total": 5635,
-    "available": 3013,
-    "sold_out": 380,
+    "total": 5259,
+    "available": 2712,
+    "sold_out": 340,
     "not_found": 0,
-    "excluded": 2242,
-    "ota_unavailable_rate": 0.112,
-    "data_missing_rate": 0.3979,
-    "data_reliability_rate": 0.6021
+    "excluded": 2207,
+    "ota_unavailable_rate": 0.1114,
+    "data_missing_rate": 0.4197,
+    "data_reliability_rate": 0.5803
   },
   "availability_rate_policy": "ota_unavailable_rate=sold_out/(available+sold_out); data_missing_rate=(not_found+failed+excluded)/total; not_found/failed/excluded never counted as sold_out",
-  "price_movement_rows": 9726,
+  "price_movement_rows": 9733,
   "dp_pressure_rows": 288,
-  "price_movement_own_property_rows": 11324,
-  "price_movement_latest_collected_at_jst": "2026-11-30T20:00:06+09:00",
-  "dp_pressure_latest_collected_at_jst": "2026-11-30T20:00:06+09:00",
+  "price_movement_own_property_rows": 11326,
+  "price_movement_latest_collected_at_jst": "2026-12-01T00:00:01+09:00",
+  "dp_pressure_latest_collected_at_jst": "2026-12-01T00:00:01+09:00",
   "price_movement_policy": "inventory/DP pressure proxy; latest-vs-previous comparable observations within one source; own properties excluded; room-only two-person standard high/medium confidence only",
-  "own_miuraya_price": 101242,
+  "own_miuraya_price": 39915,
   "own_kiraku_price": 58226,
   "own_property_price_status": [
     {
@@ -110,8 +109,8 @@
       "status": "warning"
     }
   ],
-  "competitor_vs_own_price_gap": -62904,
-  "priority_competitor_vs_own_price_gap": -62904,
-  "priority_competitor_price_changes_count": 359,
+  "competitor_vs_own_price_gap": -8480,
+  "priority_competitor_vs_own_price_gap": -8480,
+  "priority_competitor_price_changes_count": 360,
   "own_property_price_changes_count": 198
 }
