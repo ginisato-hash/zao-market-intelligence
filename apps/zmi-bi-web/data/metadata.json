@@ -1,10 +1,10 @@
 {
-  "generated_at_jst": "2026-12-05T05:10:06+09:00",
-  "latest_collected_at_jst": "2026-12-05T04:00:06+09:00",
-  "history_rows_total": 91786,
-  "latest_observation_rows": 10930,
-  "unified_rows": 5604,
-  "unified_rows_before_retention": 8518,
+  "generated_at_jst": "2026-12-05T07:10:06+09:00",
+  "latest_collected_at_jst": "2026-12-05T06:00:06+09:00",
+  "history_rows_total": 91832,
+  "latest_observation_rows": 10937,
+  "unified_rows": 5611,
+  "unified_rows_before_retention": 8525,
   "distinct_properties": 28,
   "distinct_checkins": 298,
   "sources_included": [
@@ -49,23 +49,23 @@
   "dropped_past_period_keys_count": 10,
   "dropped_past_rows_count": 2914,
   "availability_breakdown": {
-    "total": 5604,
-    "available": 2720,
+    "total": 5611,
+    "available": 2721,
     "sold_out": 340,
     "not_found": 0,
-    "excluded": 2544,
+    "excluded": 2550,
     "ota_unavailable_rate": 0.1111,
-    "data_missing_rate": 0.454,
-    "data_reliability_rate": 0.546
+    "data_missing_rate": 0.4545,
+    "data_reliability_rate": 0.5455
   },
   "availability_rate_policy": "ota_unavailable_rate=sold_out/(available+sold_out); data_missing_rate=(not_found+failed+excluded)/total; not_found/failed/excluded never counted as sold_out",
-  "price_movement_rows": 10074,
+  "price_movement_rows": 10081,
   "dp_pressure_rows": 288,
-  "price_movement_own_property_rows": 11449,
-  "price_movement_latest_collected_at_jst": "2026-12-05T04:00:06+09:00",
-  "dp_pressure_latest_collected_at_jst": "2026-12-05T04:00:06+09:00",
+  "price_movement_own_property_rows": 11451,
+  "price_movement_latest_collected_at_jst": "2026-12-05T06:00:06+09:00",
+  "dp_pressure_latest_collected_at_jst": "2026-12-05T06:00:06+09:00",
   "price_movement_policy": "inventory/DP pressure proxy; latest-vs-previous comparable observations within one source; own properties excluded; room-only two-person standard high/medium confidence only",
-  "own_miuraya_price": 39915,
+  "own_miuraya_price": 34776,
   "own_kiraku_price": 66456,
   "own_property_price_status": [
     {
@@ -111,8 +111,8 @@
       "status": "warning"
     }
   ],
-  "competitor_vs_own_price_gap": -24614,
-  "priority_competitor_vs_own_price_gap": -24614,
-  "priority_competitor_price_changes_count": 377,
+  "competitor_vs_own_price_gap": -16956,
+  "priority_competitor_vs_own_price_gap": -16956,
+  "priority_competitor_price_changes_count": 376,
   "own_property_price_changes_count": 194
 }
