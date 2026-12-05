@@ -1,12 +1,12 @@
 {
-  "generated_at_jst": "2026-12-05T19:10:06+09:00",
-  "latest_collected_at_jst": "2026-12-05T18:00:05+09:00",
-  "history_rows_total": 92092,
-  "latest_observation_rows": 10978,
-  "unified_rows": 5651,
-  "unified_rows_before_retention": 8565,
+  "generated_at_jst": "2026-12-05T21:10:05+09:00",
+  "latest_collected_at_jst": "2026-12-05T20:00:06+09:00",
+  "history_rows_total": 92137,
+  "latest_observation_rows": 10986,
+  "unified_rows": 5659,
+  "unified_rows_before_retention": 8573,
   "distinct_properties": 28,
-  "distinct_checkins": 300,
+  "distinct_checkins": 301,
   "sources_included": [
     "booking",
     "jalan",
@@ -50,23 +50,23 @@
   "dropped_past_period_keys_count": 10,
   "dropped_past_rows_count": 2914,
   "availability_breakdown": {
-    "total": 5651,
-    "available": 2720,
+    "total": 5659,
+    "available": 2719,
     "sold_out": 341,
     "not_found": 0,
-    "excluded": 2590,
+    "excluded": 2599,
     "ota_unavailable_rate": 0.1114,
-    "data_missing_rate": 0.4583,
-    "data_reliability_rate": 0.5417
+    "data_missing_rate": 0.4593,
+    "data_reliability_rate": 0.5407
   },
   "availability_rate_policy": "ota_unavailable_rate=sold_out/(available+sold_out); data_missing_rate=(not_found+failed+excluded)/total; not_found/failed/excluded never counted as sold_out",
-  "price_movement_rows": 10122,
+  "price_movement_rows": 10130,
   "dp_pressure_rows": 288,
-  "price_movement_own_property_rows": 11467,
-  "price_movement_latest_collected_at_jst": "2026-12-05T18:00:05+09:00",
-  "dp_pressure_latest_collected_at_jst": "2026-12-05T18:00:05+09:00",
+  "price_movement_own_property_rows": 11468,
+  "price_movement_latest_collected_at_jst": "2026-12-05T20:00:06+09:00",
+  "dp_pressure_latest_collected_at_jst": "2026-12-05T20:00:06+09:00",
   "price_movement_policy": "inventory/DP pressure proxy; latest-vs-previous comparable observations within one source; own properties excluded; room-only two-person standard high/medium confidence only",
-  "own_miuraya_price": 33689,
+  "own_miuraya_price": 19080,
   "own_kiraku_price": 81013,
   "own_property_price_status": [
     {
@@ -112,8 +112,8 @@
       "status": "warning"
     }
   ],
-  "competitor_vs_own_price_gap": -31611,
-  "priority_competitor_vs_own_price_gap": -31611,
-  "priority_competitor_price_changes_count": 374,
+  "competitor_vs_own_price_gap": -20346,
+  "priority_competitor_vs_own_price_gap": -20346,
+  "priority_competitor_price_changes_count": 375,
   "own_property_price_changes_count": 195
 }
