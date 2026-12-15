@@ -1,12 +1,12 @@
 {
-  "generated_at_jst": "2026-12-15T07:10:05+09:00",
-  "latest_collected_at_jst": "2026-12-15T06:00:06+09:00",
-  "history_rows_total": 97166,
-  "latest_observation_rows": 11835,
-  "unified_rows": 6504,
-  "unified_rows_before_retention": 9418,
+  "generated_at_jst": "2026-12-15T09:10:05+09:00",
+  "latest_collected_at_jst": "2026-12-15T09:00:11+09:00",
+  "history_rows_total": 97236,
+  "latest_observation_rows": 11843,
+  "unified_rows": 6512,
+  "unified_rows_before_retention": 9426,
   "distinct_properties": 28,
-  "distinct_checkins": 346,
+  "distinct_checkins": 347,
   "sources_included": [
     "booking",
     "jalan",
@@ -50,29 +50,30 @@
     "2028-08_early",
     "2028-09_early",
     "2028-10_early",
-    "2028-11_early"
+    "2028-11_early",
+    "2028-12_early"
   ],
   "dropped_past_period_keys_count": 10,
   "dropped_past_rows_count": 2914,
   "availability_breakdown": {
-    "total": 6504,
-    "available": 2748,
-    "sold_out": 334,
+    "total": 6512,
+    "available": 2751,
+    "sold_out": 338,
     "not_found": 0,
-    "excluded": 3422,
-    "ota_unavailable_rate": 0.1084,
-    "data_missing_rate": 0.5261,
-    "data_reliability_rate": 0.4739
+    "excluded": 3423,
+    "ota_unavailable_rate": 0.1094,
+    "data_missing_rate": 0.5256,
+    "data_reliability_rate": 0.4744
   },
   "availability_rate_policy": "ota_unavailable_rate=sold_out/(available+sold_out); data_missing_rate=(not_found+failed+excluded)/total; not_found/failed/excluded never counted as sold_out",
-  "price_movement_rows": 10969,
+  "price_movement_rows": 10977,
   "dp_pressure_rows": 289,
-  "price_movement_own_property_rows": 11766,
-  "price_movement_latest_collected_at_jst": "2026-12-15T06:00:06+09:00",
-  "dp_pressure_latest_collected_at_jst": "2026-12-15T04:00:05+09:00",
+  "price_movement_own_property_rows": 11771,
+  "price_movement_latest_collected_at_jst": "2026-12-15T09:00:11+09:00",
+  "dp_pressure_latest_collected_at_jst": "2026-12-15T09:00:11+09:00",
   "price_movement_policy": "inventory/DP pressure proxy; latest-vs-previous comparable observations within one source; own properties excluded; room-only two-person standard high/medium confidence only",
   "own_miuraya_price": 27169,
-  "own_kiraku_price": 29970,
+  "own_kiraku_price": 55424,
   "own_property_price_status": [
     {
       "property": "miuraya",
@@ -117,8 +118,8 @@
       "status": "warning"
     }
   ],
-  "competitor_vs_own_price_gap": -13075,
-  "priority_competitor_vs_own_price_gap": -13075,
-  "priority_competitor_price_changes_count": 386,
-  "own_property_price_changes_count": 202
+  "competitor_vs_own_price_gap": -18526,
+  "priority_competitor_vs_own_price_gap": -18526,
+  "priority_competitor_price_changes_count": 385,
+  "own_property_price_changes_count": 201
 }
