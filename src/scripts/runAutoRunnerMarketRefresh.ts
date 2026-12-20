@@ -1,3 +1,4 @@
+import { collectionDay, isFutureStay } from "../services/collectionStayDate";
 // Phase AUTO-RUNNER10X - integrated Booking/Jalan market refresh runner.
 //
 // Fail-closed by default. Approved live mode runs bounded Booking then bounded
@@ -149,10 +150,6 @@ function jstIso(): string {
   return `${formatted.replace(" ", "T")}+09:00`;
 }
 
-function todayUtcYmd(): string {
-  const d = new Date();
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
-}
 
 function writeJson(path: string, value: unknown): void {
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, "utf8");
@@ -317,6 +314,7 @@ async function runJalanCollection(input: {
       // Polite jitter between sequential requests (skip before the very first).
       if (index > 0) await sleep(jitterDelayMs());
       index += 1;
+      if (!isFutureStay(target.checkin)) continue;
       const result = await collectTarget({
         browser,
         target,
@@ -380,18 +378,18 @@ async function run(): Promise<RunnerOutput> {
       ...Array.from(buildMappingIndex().booking.entries()).map(([slug, name]) => ({ source: "booking" as const, property_slug: slug, canonical_property_name: name })),
       ...Array.from(buildMappingIndex().jalan.entries()).map(([yadId, name]) => ({ source: "jalan" as const, property_slug: yadId, canonical_property_name: name }))
     ];
-    const scopePlan = buildScopePlan({ runDateIso: todayUtcYmd(), properties: props, config: PLANNER_DEMAND_CONFIG, multiplier });
+    const scopePlan = buildScopePlan({ runDateIso: collectionDay(), properties: props, config: PLANNER_DEMAND_CONFIG, multiplier });
     const bookingSlugs = scopePlan.selected.filter((t) => t.source === "booking" && t.can_collect).map((t) => t.property_slug);
     const jalanYadIds = scopePlan.selected.filter((t) => t.source === "jalan" && t.can_collect).map((t) => t.property_slug);
-    const plannerBooking = buildPlannerDrivenBookingPlan(bookingSlugs, todayUtcYmd());
-    const plannerJalan = buildPlannerDrivenJalanMatrix(jalanYadIds, todayUtcYmd());
+    const plannerBooking = buildPlannerDrivenBookingPlan(bookingSlugs, collectionDay());
+    const plannerJalan = buildPlannerDrivenJalanMatrix(jalanYadIds, collectionDay());
     bookingPlan = plannerBooking;
     jalanTargets = plannerJalan.targets;
   } else {
     // Fixed live target behavior (AUTO-RUNNER10X/11Y) scaled by the multiplier,
     // plus any forced spot-check dates.
-    bookingPlan = buildBookingPlan(todayUtcYmd(), multiplier, forcedCheckin.valid);
-    jalanTargets = buildJalanTargetMatrix(todayUtcYmd(), multiplier, forcedCheckin.valid);
+    bookingPlan = buildBookingPlan(collectionDay(), multiplier, forcedCheckin.valid);
+    jalanTargets = buildJalanTargetMatrix(collectionDay(), multiplier, forcedCheckin.valid);
   }
 
   let bookingRows: BookingPreviewRow[] = [];

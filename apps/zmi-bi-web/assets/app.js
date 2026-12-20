@@ -373,6 +373,17 @@ function facilityCard(p, prev, ref) {
   const band = priceBandLabel(p.medianPrice, ref);
   return `<details class="facility-card"><summary><div class="fc-top"><div><div class="fc-name">${esc(p.name)}</div><div class="chips">${p.own ? `<span class="badge badge-blue">自社</span>` : ""}${p.comp ? `<span class="badge badge-purple">重点</span>` : ""}</div></div>${statusPill(p.status)}</div><div class="fc-grid"><div><div class="k">比較用価格</div><strong>${yen(p.medianPrice)}</strong></div><div><div class="k">価格帯</div>${bandPill(band)}</div><div><div class="k">前回比</div><strong class="${d.cls}">${d.text}</strong></div><div><div class="k">観測サイト数</div>${p.srcMax}</div><div><div class="k">価格信頼度</div>${confPill(p.priceConf)}</div><div><div class="k">空き状況信頼度</div>${confPill(p.invConf)}</div></div></summary>${facilityDetailGrid(p)}<div class="metric-sub">最終確認: ${shortTs(p.latest)}</div></details>`;
 }
+function matchedPriceSummary(meta) {
+  const c = meta?.price_comparison;
+  const gap = meta?.competitor_vs_own_price_gap;
+  if (!c || c.status !== "comparable" || c.own_count !== 2 || !(c.competitor_count > 0) ||
+      !Number.isFinite(gap) || !c.checkin || !c.source) {
+    return "自社2施設と重点競合の料金差は比較不能です。直近48時間に同じ宿泊日・販売元・客室条件を満たす直接比較用の料金がそろっていません。";
+  }
+  return "直近48時間で比較できる最短の宿泊日 " + esc(c.checkin) + "（" + esc(c.source) + "、2名1室1泊）。" +
+    "重点競合" + esc(String(c.competitor_count)) + "施設の中央値 " + yen(c.competitor_median) +
+    " と自社2施設の平均との差は " + (gap > 0 ? "+" : "") + yen(gap) + " です。";
+}
 function renderCompetitors() {
   const props = aggregateByProperty(baseRows().filter((r) => isTrue(r.is_room_only_comp)));
   const ref = refMedian(props);
@@ -384,6 +395,7 @@ function renderCompetitors() {
   return `<section class="panel">
     <h2>重点競合（HAMMOND / OAKHILL / 吉田屋）</h2>
     <p class="chart-desc">素泊まり競合の販売状況・比較用価格・期間中の販売不可日数。PMS実在庫ではなくOTA表示から見た状況です。対象期間: ${esc(periodText())} ／ 観測サイト: ${esc(srcLabel())}</p>
+    <p class="chart-desc">${matchedPriceSummary(state.meta)}</p>
     <div class="comp-grid">${cards}</div>
   </section>`;
 }

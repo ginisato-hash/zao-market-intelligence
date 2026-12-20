@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PriceHistoryInputRow } from "../src/services/priceHistorySignals";
 import {
   buildDpPressureByCheckin,
@@ -6,6 +6,12 @@ import {
 } from "../src/services/marketPriceMovementSignals";
 
 // Default = a competitor Booking available priced row (probable two-person).
+beforeAll(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-06-12T10:00:00+09:00"));
+});
+afterAll(() => { vi.useRealTimers(); });
+
 function row(over: Partial<PriceHistoryInputRow> = {}): PriceHistoryInputRow {
   return {
     property_id: "zao-kokusai",
@@ -16,7 +22,13 @@ function row(over: Partial<PriceHistoryInputRow> = {}): PriceHistoryInputRow {
     occupancy_basis: "2_adults_1_rooms",
     availability_status_raw: "available",
     normalized_total_price: 20000,
-    basis_confidence: "B",
+    basis_confidence: "A",
+    evidence: {
+      rowHash: "a".repeat(64), direct: true, excludedFalse: true, identityMatch: true,
+      priceGrade: "A", priceBasis: "total", taxBasis: "included", scope: "2_adults_1_room_1_night",
+      children: "0", nights: "1", currency: "JPY", soldOut: over.availability_status_raw === "sold_out" ? "sold_out" : "not_sold_out",
+      checkout: new Date(Date.parse(over.checkin_date ?? "2026-08-10") + 86_400_000).toISOString().slice(0, 10)
+    },
     warning_flags: "",
     source_classification: "",
     dp_exclusion_reason: "",
@@ -53,9 +65,9 @@ describe("MARKET-PRICE-MOVEMENT01 - movement classification", () => {
 
   it("available -> sold_out after price up => sold_out_after_price_up", () => {
     const m = one([
-      row({ observed_at: "2026-06-10T10:00:00+09:00", normalized_total_price: 20000 }),
-      row({ observed_at: "2026-06-11T10:00:00+09:00", normalized_total_price: 24000 }),
-      soldOut({ observed_at: "2026-06-12T10:00:00+09:00" })
+      row({ basis_note: CONFIRMED, observed_at: "2026-06-10T10:00:00+09:00", normalized_total_price: 20000 }),
+      row({ basis_note: CONFIRMED, observed_at: "2026-06-11T10:00:00+09:00", normalized_total_price: 24000 }),
+      soldOut({ basis_note: CONFIRMED, observed_at: "2026-06-12T10:00:00+09:00" })
     ]);
     expect(m.movement_type).toBe("sold_out_after_price_up");
     expect(m.latest_availability_status).toBe("sold_out");
@@ -63,15 +75,15 @@ describe("MARKET-PRICE-MOVEMENT01 - movement classification", () => {
 
   it("available -> sold_out with same price => sold_out_after_same_price", () => {
     const m = one([
-      row({ observed_at: "2026-06-10T10:00:00+09:00", normalized_total_price: 20000 }),
-      row({ observed_at: "2026-06-11T10:00:00+09:00", normalized_total_price: 20000 }),
-      soldOut({ observed_at: "2026-06-12T10:00:00+09:00" })
+      row({ basis_note: CONFIRMED, observed_at: "2026-06-10T10:00:00+09:00", normalized_total_price: 20000 }),
+      row({ basis_note: CONFIRMED, observed_at: "2026-06-11T10:00:00+09:00", normalized_total_price: 20000 }),
+      soldOut({ basis_note: CONFIRMED, observed_at: "2026-06-12T10:00:00+09:00" })
     ]);
     expect(m.movement_type).toBe("sold_out_after_same_price");
   });
 
   it("sold_out -> available => newly_available", () => {
-    const m = one([soldOut({ observed_at: "2026-06-10T10:00:00+09:00" }), row({ observed_at: "2026-06-11T10:00:00+09:00", normalized_total_price: 24000 })]);
+    const m = one([soldOut({ basis_note: CONFIRMED, observed_at: "2026-06-10T10:00:00+09:00" }), row({ basis_note: CONFIRMED, observed_at: "2026-06-11T10:00:00+09:00", normalized_total_price: 24000 })]);
     expect(m.movement_type).toBe("newly_available");
   });
 });
@@ -148,28 +160,26 @@ describe("MARKET-PRICE-MOVEMENT01 - comparison scope", () => {
   });
 
   it("an implausible Booking price (¥100, DOM-extraction defect) is not comparable, not a fake price_down", () => {
-    // Mirrors the real HAMMOND contamination: 15400 -> 100 must never read as a
-    // -99% price_down_available movement. With the ¥100 observation treated as
-    // unpriced, only one legitimate priced anchor remains (no prior to trend
-    // against), so this correctly resolves to "unknown", not a fake down move.
     const m = one([
       row({ property_name: "HAMMOND", basis_note: CONFIRMED, observed_at: "2026-06-10T10:00:00+09:00", normalized_total_price: 15400 }),
       row({ property_name: "HAMMOND", basis_note: CONFIRMED, observed_at: "2026-06-11T10:00:00+09:00", normalized_total_price: 100 })
     ]);
     expect(m.movement_type).not.toBe("price_down_available");
-    expect(m.movement_type).toBe("unknown");
-    expect(m.last_available_price).toBe(15400);
+    expect(m.movement_type).toBe("not_comparable");
+    expect(m.last_available_price).toBeNull();
+    expect(m.row_weight).toBe(0);
   });
 
-  it("a legitimate price rise is still detected when an earlier ¥100 observation is skipped over", () => {
+  it("a bad intervening observation prevents a comparison across the gap", () => {
     const m = one([
       row({ property_name: "HAMMOND", basis_note: CONFIRMED, observed_at: "2026-06-09T10:00:00+09:00", normalized_total_price: 14245 }),
       row({ property_name: "HAMMOND", basis_note: CONFIRMED, observed_at: "2026-06-10T10:00:00+09:00", normalized_total_price: 100 }),
       row({ property_name: "HAMMOND", basis_note: CONFIRMED, observed_at: "2026-06-11T10:00:00+09:00", normalized_total_price: 15400 })
     ]);
-    expect(m.movement_type).toBe("price_up_available");
-    expect(m.previous_price).toBe(14245);
+    expect(m.movement_type).toBe("not_comparable");
+    expect(m.previous_price).toBeNull();
     expect(m.latest_price).toBe(15400);
+    expect(m.row_weight).toBe(0);
   });
 });
 

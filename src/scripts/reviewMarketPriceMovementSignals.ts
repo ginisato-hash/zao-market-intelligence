@@ -15,7 +15,7 @@ function readHistoryFiles(): { filename: string; content: string }[] {
 }
 function buildMovementArtifacts(): ReturnType<typeof assembleMovementArtifacts> & { movementLatest: string } {
   const a = assembleMovementArtifacts(readHistoryFiles());
-  return { ...a, movementLatest: latestCollectedAt(a.movements) };
+  return { ...a, movementLatest: latestCollectedAt(a.movements.filter(m => m.row_weight > 0)) };
 }
 
 function todayJst(): string {

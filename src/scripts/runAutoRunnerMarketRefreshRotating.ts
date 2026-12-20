@@ -1,3 +1,4 @@
+import { isFutureStay, InvalidCollectionStay, requireFutureStay } from "../services/collectionStayDate";
 import {loadCurrentCollectorQuoteReference} from '../services/currentCollectorQuoteReference';
 import {createAnonymousBookingCaptureContext} from '../services/bookingProductObservability';
 // Phase AUTO-RUNNER16X — rotating 2-hourly market refresh runner.
@@ -172,6 +173,10 @@ async function collectBookingLive(targets: readonly RotatingTarget[], debugPath:
       index += 1;
       if(loopDiagnostics){loopDiagnostics['visited']=index;loopDiagnostics['unvisitedTargets']=targets.length-index;}
       const target = { canonicalPropertyName: t.canonical_property_name, slug: t.property_slug };
+      if (!isFutureStay(t.checkin)) {
+        rateCellSink?.push({ propertySlug: t.property_slug, stayDate: t.checkin, status: "CHECKIN_REFUSED_NO_NETWORK", marketPriceEligible: false });
+        continue;
+      }
       const checkout = nextDay(t.checkin);
       const probeUrl = buildBookingRenderedDomUrl({ ...target, checkin: t.checkin });
       const artifactDir = join(debugPath, "booking", `${t.property_slug}_${t.checkin}`);
@@ -219,8 +224,9 @@ async function collectBookingLive(targets: readonly RotatingTarget[], debugPath:
       };
       page.on('response',mainDocumentResponse);
       try {
-        if(loopDiagnostics)loopDiagnostics['pagesStarted']=Number(loopDiagnostics['pagesStarted'])+1;
         phase='CAPTURE_GATE';if(pageGuard)await pageGuard.prepareInformationRoutesBeforeNavigation();phase='GOTO';
+        requireFutureStay(t.checkin, "booking", probeUrl);
+        if(loopDiagnostics)loopDiagnostics['pagesStarted']=Number(loopDiagnostics['pagesStarted'])+1;
         const resp = await page.goto(probeUrl, { waitUntil: "domcontentloaded", timeout: 35_000 });
         loaded = resp !== null; httpStatus = resp?.status() ?? 0;
         phase='BASELINE_WAIT';
@@ -275,6 +281,10 @@ async function collectBookingLive(targets: readonly RotatingTarget[], debugPath:
           }catch{entryReason='CAPTURE_FAILED';rateCellRecord={propertySlug:t.property_slug,stayDate:t.checkin,status:'CAPTURE_FAILED',marketPriceEligible:false};}
         }
       } catch (caught) {
+        if (caught instanceof InvalidCollectionStay) {
+          rateCellSink?.push({ propertySlug: t.property_slug, stayDate: t.checkin, status: "CHECKIN_REFUSED_NO_NETWORK", marketPriceEligible: false });
+          continue;
+        }
         failurePhase=phase;entryReason='PRECAPTURE_EXCEPTION';
         if(phase!=='GOTO')navigationErrorClass='NON_GOTO_FAILURE';
         else{const message=caught instanceof Error?caught.message:'';navigationErrorClass=caught instanceof Error&&(caught.name==='TimeoutError'||/timeout/iu.test(message))?'TIMEOUT':/net::ERR_[A-Z_]+/u.test(message)?'NETWORK_ERROR':'OTHER';}
@@ -479,6 +489,7 @@ async function run(): Promise<void> {
       for (const target of jalanMatrix.targets) {
         if (jalanIndex > 0) await sleep(jitterDelayMs());
         jalanIndex += 1;
+        if (!isFutureStay(target.checkin)) continue;
         const res = await collectTarget({ browser:browser!, target, runId, checkedAt: jst.iso, debugPath: resolve(debugPath, "jalan"), reportPath: "", csvPath: "" });
         jalanRows.push(res.row);
 

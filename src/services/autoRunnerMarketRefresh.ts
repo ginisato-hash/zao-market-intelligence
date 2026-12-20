@@ -37,7 +37,7 @@ import {
   type JalanProbeTarget
 } from "./jalanBoundedCollectionProbeImproved";
 import { liveJalanTargets } from "./marketRefreshTargetUniverse";
-import { datesPerProperty, expandedSaturdayCount, scaleCap } from "./crawlVolumeConfig";
+import { scaleCap } from "./crawlVolumeConfig";
 
 export type AutoRunnerMarketRefreshDecision =
   | "auto_runner_market_refresh_ready_not_run"
@@ -65,7 +65,7 @@ export const MAX_JALAN_PAGES = 15;
 export const MAX_TOTAL_LIVE_PAGES = 30;
 export const STAY_SCOPE = "2_adults_1_room_1_night";
 export const SOURCE_PHASE = "AUTO-RUNNER10X";
-export const PEAK_DATE = "2026-08-10";
+
 
 export interface GateEvaluation {
   gate: string;
@@ -105,7 +105,7 @@ export function buildBookingPlan(todayIso: string, multiplier = 1, forcedDates: 
   max_pages: number;
   page_cap_respected: boolean;
 } {
-  const dates = selectBookingPreviewDates(todayIso, PEAK_DATE, multiplier, forcedDates);
+  const dates = selectBookingPreviewDates(todayIso, undefined, multiplier, forcedDates);
   const matrix = buildBookingTargetMatrix(VERIFIED_BOOKING_TARGETS, dates, multiplier, forcedDates.length);
   const cap = enforceBookingPageCap(matrix, multiplier, forcedDates.length);
   const maxPages = scaleCap(MAX_BOOKING_PAGES, multiplier) + forcedDates.length * VERIFIED_BOOKING_TARGETS.length;
@@ -152,13 +152,12 @@ export const VERIFIED_JALAN_TARGETS = [
   { canonicalPropertyName: "JURIN", facilityTier: "tier_2" as const, jalanYadId: "yad332556", sourceUrl: "https://www.jalan.net/yad332556/" }
 ] as const;
 
-export function selectMarketRefreshDates(todayIso: string, peakDateIso = PEAK_DATE, multiplier = 1, forcedDates: readonly string[] = []): string[] {
-  const dates = [...forcedDates, ...nextSaturdays(todayIso, expandedSaturdayCount(multiplier)), peakDateIso];
-  return [...new Set(dates)].slice(0, datesPerProperty(multiplier) + forcedDates.length);
+export function selectMarketRefreshDates(todayIso: string, peakDateIso = "", multiplier = 1, forcedDates: readonly string[] = []): string[] {
+  return selectBookingPreviewDates(todayIso, peakDateIso, multiplier, forcedDates);
 }
 
 export function buildJalanTargetMatrix(todayIso: string, multiplier = 1, forcedDates: readonly string[] = []): JalanProbeTarget[] {
-  const dates = selectMarketRefreshDates(todayIso, PEAK_DATE, multiplier, forcedDates);
+  const dates = selectMarketRefreshDates(todayIso, undefined, multiplier, forcedDates);
   const targets: JalanProbeTarget[] = [];
   for (const property of VERIFIED_JALAN_TARGETS.slice(0, MAX_JALAN_PROPERTIES)) {
     for (const checkin of dates) {
@@ -197,7 +196,7 @@ export function buildPlannerDrivenBookingPlan(selectedBookingSlugs: readonly str
   // Only use planner-selected slugs; guard against unknown slugs.
   const knownSlugs = new Set(VERIFIED_BOOKING_TARGETS.map((t) => t.slug));
   const safeTargets = VERIFIED_BOOKING_TARGETS.filter((t) => selectedBookingSlugs.includes(t.slug) && knownSlugs.has(t.slug));
-  const dates = selectBookingPreviewDates(todayIso, PEAK_DATE);
+  const dates = selectBookingPreviewDates(todayIso);
   const matrix = buildBookingTargetMatrix(safeTargets, dates);
   const cap = enforceBookingPageCap(matrix);
   const selected = cap.selected.slice(0, MAX_BOOKING_PAGES);
@@ -1041,18 +1040,6 @@ export function renderMarketRefreshReport(input: {
   ].join("\n");
 }
 
-function nextSaturdays(todayIso: string, count: number): string[] {
-  const out: string[] = [];
-  const d = new Date(`${todayIso}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + 1);
-  while (out.length < count) {
-    if (d.getUTCDay() === 6) {
-      out.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`);
-    }
-    d.setUTCDate(d.getUTCDate() + 1);
-  }
-  return out;
-}
 
 function csvCell(value: string): string {
   return /[",\n\r]/u.test(value) ? `"${value.replace(/"/gu, "\"\"")}"` : value;
