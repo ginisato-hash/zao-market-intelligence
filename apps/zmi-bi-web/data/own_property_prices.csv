@@ -421,7 +421,7 @@ date,checkin,property_key,property_name,source,own_price_min,own_price_median,ow
 2026-12-19,2026-12-21,miuraya,三浦屋,booking,32247,34776,38640,confirmed_two_person_standard_room,assumed_room_only,high,warning,2026-12-19T02:00:06+09:00
 2026-12-20,2026-12-22,miuraya,三浦屋,booking,34776,34776,34776,confirmed_two_person_standard_room,assumed_room_only,high,warning,2026-12-20T02:00:03+09:00
 2026-12-19,2026-12-23,miuraya,三浦屋,booking,34776,34776,95286,confirmed_two_person_standard_room,assumed_room_only,high,warning,2026-12-19T22:00:05+09:00
-2026-12-17,2026-12-24,miuraya,三浦屋,booking,34776,43533,95286,confirmed_two_person_standard_room,assumed_room_only,high,warning,2026-12-17T08:00:06+09:00
+2026-12-21,2026-12-24,miuraya,三浦屋,booking,34776,45241,95286,confirmed_two_person_standard_room,assumed_room_only,high,warning,2026-12-21T02:00:05+09:00
 2026-12-19,2026-12-25,miuraya,三浦屋,booking,34262,67618,101242,confirmed_two_person_standard_room,assumed_room_only,high,warning,2026-12-19T06:00:05+09:00
 2026-10-27,2026-12-26,miuraya,三浦屋,jalan,48424,55660,55660,confirmed_two_person_standard_room,confirmed_room_only,high,warning,2026-10-27T10:00:06+09:00
 2026-12-19,2026-12-26,miuraya,三浦屋,booking,47817,47817,131019,confirmed_two_person_standard_room,assumed_room_only,high,warning,2026-12-19T18:00:06+09:00
