@@ -7,15 +7,16 @@
 // collects, appends, syncs the DB, refreshes AI context, publishes, or emits
 // pricing/PMS output. `--check` validates output without failing the build.
 
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   BI_CSV_HEADERS,
   applyPeriodRetention,
+  availabilityBreakdown,
   buildBiMetadata,
   latestObservations,
   renderUnifiedCsv,
-  unifyByPropertyCheckin,
   type BiHistoryRow
 } from "../services/biWebDataExport";
 import {
@@ -24,7 +25,7 @@ import {
   renderDpPressureCsv,
   renderMovementCsv
 } from "../services/marketPriceMovementSignals";
-import { BI_COMPARISON_POLICY, comparisonSnapshot } from "../services/biComparisonQuality";
+import { BI_COMPARISON_POLICY, comparisonSnapshot, unifiedPriceView } from "../services/biComparisonQuality";
 import { parseHistoryForPriceHistory } from "../services/priceHistorySignals";
 import { PRIORITY_COMPETITORS } from "../services/priorityCompetitors";
 import { OWN_PROPERTY_TARGETS } from "../services/ownPropertyTargets";
@@ -241,7 +242,9 @@ function run(): void {
     throw Error("MARKET_OBSERVATIONS_PAGES_ASSET_LIMIT");
   }
   const latest = latestObservations(rows);
-  const unifiedAll = unifyByPropertyCheckin(latest);
+  const asOf = Date.parse(generatedAtJst);
+  const priceHistoryParsed = parseHistoryForPriceHistory(historyFiles);
+  const unifiedAll = unifiedPriceView(latest, priceHistoryParsed.rows, asOf);
   // BI publish scope: keep default period + 3 previous + all future periods.
   const retention = applyPeriodRetention(unifiedAll, new Date(generatedAtJst));
   const unified = retention.retainedRows;
@@ -249,10 +252,18 @@ function run(): void {
 
   // Market price movement / DP pressure proxy — additive public CSVs (the
   // existing unified CSV schema is untouched). Read-only; no pricing/PMS output.
-  const asOf = Date.parse(generatedAtJst);
-  const priceHistoryParsed = parseHistoryForPriceHistory(historyFiles);
   const movement = assembleParsedMovements(priceHistoryParsed.rows, asOf);
+  const csvText = renderUnifiedCsv(unified);
+  const priced = unified.filter(r => r.median_directional_price !== null);
   const movementMeta = {
+    retained_availability_breakdown: availabilityBreakdown(unified),
+    display_price_quality: {
+      csv_sha256: createHash("sha256").update(csvText).digest("hex"),
+      as_of: generatedAtJst, policy: BI_COMPARISON_POLICY, sample_unit: "property_stay_date",
+      scope_rows: metadata.availability_breakdown.total, priced_rows: priced.length,
+      high: priced.filter(r => r.price_confidence === "high").length,
+      directional_or_probable: priced.filter(r => r.price_confidence_reason === "directional_or_probable_only").length
+    },
     price_movement_rows: movement.movements.length,
     dp_pressure_rows: movement.dpPressure.length,
     price_movement_own_property_rows: movement.ownPropertyRows,
@@ -288,7 +299,7 @@ function run(): void {
   const metaPath = resolve(OUT_DIR, "metadata.json");
   const movementCsvPath = resolve(OUT_DIR, "market_price_movement_signals.csv");
   const dpCsvPath = resolve(OUT_DIR, "market_dp_pressure_by_checkin.csv");
-  writeFileSync(csvPath, renderUnifiedCsv(unified), "utf8");
+  writeFileSync(csvPath, csvText, "utf8");
   writeFileSync(metaPath, `${JSON.stringify({ ...metadata, ...movementMeta, ...pricingCriticalMeta }, null, 2)}\n`, "utf8");
   writeFileSync(movementCsvPath, renderMovementCsv(movement.movements), "utf8");
   writeFileSync(dpCsvPath, renderDpPressureCsv(movement.dpPressure), "utf8");
@@ -300,7 +311,6 @@ function run(): void {
 
   // Strict validation of the written artifacts (guards against invalid BI rows
   // ever reaching Cloudflare). Applies to both export and --check.
-  const csvText = renderUnifiedCsv(unified);
   const validationErrors = collectBiValidationErrors(csvText, metadata);
   const nonEmpty = metadata.unified_rows > 0 && metadata.latest_collected_at_jst !== "";
   const ok = validationErrors.length === 0 && nonEmpty;

@@ -1,4 +1,5 @@
 // BI only. The RMS reader has a separate signed input policy and never imports this module.
+import { unifyByPropertyCheckin, type BiHistoryRow } from "./biWebDataExport";
 import { collectionDay, isCivilDate } from "./collectionStayDate";
 import { deriveMealBasis, deriveRoomBasis, type PriceHistoryInputRow as Row } from "./priceHistorySignals";
 import { validatePrimaryPriceNumeric } from "./pricePlausibilityGuard";
@@ -87,6 +88,41 @@ export function sameStay(a: BiAnchor, b: BiAnchor): boolean {
 
 export function comparablePrices(a: BiAnchor, b: BiAnchor): boolean {
   return a.eligiblePriced && b.eligiblePriced && sameStay(a, b) && a.key === b.key;
+}
+
+// Match the latest attempt within each source before combining display prices.
+// An availability response from a second OTA cannot refresh an old price.
+export function unifiedPriceView(latest: readonly BiHistoryRow[], history: readonly Row[], asOf: number) {
+  const attempts = new Map<string, Row[]>();
+  const key = (name: string, date: string, source: string) => JSON.stringify([name, date, source]);
+  for (const row of history) {
+    if (!inComparisonWindow(row.checkin_date, asOf)) continue;
+    const k = key(row.property_name, row.checkin_date, row.source);
+    const list = attempts.get(k) ?? [];
+    list.push(row);
+    attempts.set(k, list);
+  }
+  const capped = new Set<string>();
+  const guarded = latest.map(r => {
+    const rows = attempts.get(key(r.canonical_property_name, r.checkin, r.source));
+    const a = rows && latestAttempts(rows, asOf)[0];
+    if (!a?.eligiblePriced || a.row.observed_at !== r.collected_at_jst ||
+        a.row.evidence?.checkout !== r.checkout || a.price !== r.normalized_total_price ||
+        a.row.availability_status_raw !== r.availability_status || !r.is_price_usable_for_dp_directional ||
+        r.is_price_excluded_from_dp || r.dp_exclusion_reason) {
+      return { ...r, is_price_usable_for_dp_directional: false };
+    }
+    if (a.tier !== "direct" || a.room !== "confirmed_two_person_standard_room") {
+      capped.add(key(r.canonical_property_name, r.checkin, ""));
+    }
+    return r;
+  });
+  return unifyByPropertyCheckin(guarded).map(r => {
+    if (!capped.has(key(r.canonical_property_name, r.checkin, "")) || r.median_directional_price == null) return r;
+    return { ...r, price_confidence: r.price_confidence === "high" ? "medium" as const : r.price_confidence,
+      price_basis_confidence: r.price_basis_confidence === "high" ? "medium" as const : r.price_basis_confidence,
+      price_confidence_reason: "directional_or_probable_only" };
+  });
 }
 
 export function comparisonSnapshot(rows: readonly Row[], competitorNames: readonly string[], asOf: number) {

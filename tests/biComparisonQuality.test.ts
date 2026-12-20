@@ -1,6 +1,6 @@
 import { latestObservations } from "../src/services/biWebDataExport";
 import { describe, expect, it } from "vitest";
-import { biAnchor, comparisonSnapshot, latestAttempts } from "../src/services/biComparisonQuality";
+import { biAnchor, comparisonSnapshot, latestAttempts, unifiedPriceView } from "../src/services/biComparisonQuality";
 import { parseHistoryForPriceHistory, type PriceHistoryInputRow as Row } from "../src/services/priceHistorySignals";
 import { buildDpPressureByCheckin, buildMarketPriceMovements } from "../src/services/marketPriceMovementSignals";
 import { buildOwnPropertyPriceRows } from "../src/services/ownPropertyPricesExport";
@@ -28,6 +28,28 @@ const movement = (rows: Row[]) => buildMarketPriceMovements(rows, now).movements
 const gap = (rows: Row[]) => comparisonSnapshot(rows, ["HAMMOND", "JURIN", "HAMMOND"], now);
 
 describe("BI comparison eligibility and provenance", () => {
+  const view = (rows: Row[]) => unifiedPriceView(latestObservations(rows.map(r => ({
+    source: r.source, canonical_property_name: r.property_name, source_slug_or_code: r.property_id,
+    checkin: r.checkin_date, checkout: r.evidence!.checkout, availability_status: r.availability_status_raw,
+    normalized_total_price: r.normalized_total_price, is_price_usable_for_dp_directional: r.is_price_usable_for_dp_directional,
+    collected_at_jst: r.observed_at, tier: "", basis_confidence: r.basis_confidence, basis_note: r.basis_note,
+    source_classification: "booking_assumed_room_only_two_person_standard"
+  }))), rows, now)[0]!;
+  it("checks each display price against its own observation, even if another site just updated", () => {
+    const stale = row("HAMMOND", 43410, 49);
+    const newer = { ...row("HAMMOND", 31000), source: "jalan", availability_status_raw: "not_found" };
+    expect(view([stale, newer])).toMatchObject({ median_directional_price: null, price_confidence: "low", unified_availability_status: "available" });
+    expect(view([row("HAMMOND", 45000, 48)])).toMatchObject({ median_directional_price: 45000, price_confidence: "high" });
+    expect(view([directional(row("HAMMOND", 40000))])).toMatchObject({ median_directional_price: 40000, price_confidence: "medium" });
+  });
+  it("never promotes unavailable, conflicting, excluded, wrong-party or unsupported dates in the unified display", () => {
+    const base = row("HAMMOND", 40000);
+    for (const v of [row("HAMMOND", 40000, -1), row("HAMMOND", 40000, 1, "2028-01-15"),
+      excluded(base, "excluded_room_type_large"), { ...base, occupancy_basis: "1_adults_1_rooms" },
+      { ...base, availability_status_raw: "sold_out" }]) expect(view([v]).median_directional_price).toBeNull();
+    expect(view([base, { ...base, property_id: "conflicting alias" }]).median_directional_price).toBeNull();
+    expect(view([row("HAMMOND", 39250, 1), excluded(base, "later_failure")]).median_directional_price).toBeNull();
+  });
   it("preserves the canonical flags and never converts a raw direction-only B/B into direct", () => {
     const header = "row_hash,source,canonical_property_name,source_property_id,checkin,checkout,collected_at_jst,group_adults,group_children,no_rooms,stay_nights,currency,stay_scope,availability_status,sold_out_status,normalized_total_price,normalized_total_price_basis,normalized_total_price_confidence,source_tax_or_fee_classification,basis_confidence,property_identity_match,is_price_usable_for_dp_direct,is_price_usable_for_dp_directional,is_price_excluded_from_dp,basis_note";
     const data = "c".repeat(64) + ",booking,HAMMOND,h,2027-02-19,2027-02-20," + at(1) + ",2,0,1,1,JPY,2_adults_1_room_1_night,available_price_basis,not_sold_out,39254,visible_booking_price_directional_only,B,official_visible_adder_not_available,B,true,false,true,false,room_basis=confirmed_two_person_standard_room";
