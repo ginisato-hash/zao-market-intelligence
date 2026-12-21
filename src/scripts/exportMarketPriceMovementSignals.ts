@@ -1,3 +1,4 @@
+import { BI_COMPARISON_POLICY } from "../services/biComparisonQuality";
 // Phase ZMI MARKET-PRICE-MOVEMENT01 — exporter.
 //
 // Read-only: reads canonical history, derives competitor price-movement + DP
@@ -59,7 +60,7 @@ export function buildMovementArtifacts(): MovementArtifacts {
     dpPressure,
     ownPropertyRows,
     notComparableRows,
-    movementLatest: latestCollectedAt(movements),
+    movementLatest: latestCollectedAt(movements.filter(m => m.row_weight > 0)),
     dpLatest: latestCollectedAt(dpPressure)
   };
 }
@@ -78,7 +79,7 @@ function run(): void {
     not_comparable_rows: a.notComparableRows,
     movement_type_counts: countBy(a.movements),
     latest_collected_at_jst: a.movementLatest,
-    policy: "inventory/DP pressure proxy; latest-vs-previous comparable observations within one source; own properties excluded; room-only two-person standard high/medium confidence only"
+    policy: BI_COMPARISON_POLICY
   };
   const dpSummary = {
     generated_at_jst: a.generatedAtJst,

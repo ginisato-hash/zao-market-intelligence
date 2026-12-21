@@ -76,9 +76,9 @@ function applyGroup(rows) {
 }
 function applyConfidence(rows) {
   if (state.confidence === "all") return rows;
-  if (state.confidence === "high") return rows.filter((r) => r.price_confidence === "high" || r.inventory_confidence === "high");
-  if (state.confidence === "medium_or_high") return rows.filter((r) => rankConf(r.price_confidence) >= 2 || rankConf(r.inventory_confidence) >= 2);
-  if (state.confidence === "low") return rows.filter((r) => r.price_confidence === "low" && r.inventory_confidence === "low");
+  if (state.confidence === "high") return rows.filter((r) => r.price_confidence === "high");
+  if (state.confidence === "medium_or_high") return rows.filter((r) => rankConf(r.price_confidence) >= 2);
+  if (state.confidence === "low") return rows.filter((r) => r.price_confidence === "low");
   return rows;
 }
 function applySearch(rows) {
@@ -93,7 +93,16 @@ function aggregateByProperty(rows) {
     const name = r.canonical_property_name || "不明";
     const e = m.get(name) || { name, tier: r.tier || "", prices: [], statuses: [], latest: "", srcMax: 0, priceConf: "low", basisConf: "low", coverageConf: "low", invConf: "low", roomBasisConf: "low", roomOnlySamples: 0, excludedMealSamples: 0, unknownMealCount: 0, twoPersonSamples: 0, confirmedTwoPerson: 0, probableTwoPerson: 0, excludedRoomTypeSamples: 0, unknownRoomCount: 0, own: isTrue(r.is_own_property), comp: isTrue(r.is_room_only_comp), days: 0, soldDays: 0, availableDays: 0, nodataDays: 0 };
     const price = num(r.median_directional_price);
-    if (price != null && price > 0) e.prices.push(price);
+    if (price != null && price > 0) {
+      // Rate the prices that contributed to the period, using the least certain day.
+      for (const [field, source] of [["priceConf", "price_confidence"], ["basisConf", "price_basis_confidence"],
+        ["coverageConf", "price_coverage_confidence"], ["roomBasisConf", "room_basis_confidence"]]) {
+        const value = rankConf(r[source]) ? r[source] : "low";
+        if (!e.prices.length || rankConf(value) < rankConf(e[field])) e[field] = value;
+      }
+      if (r.price_confidence_reason === "directional_or_probable_only") e.hasDirectional = true;
+      e.prices.push(price);
+    }
     const st = r.unified_availability_status || "no_data";
     e.statuses.push(st);
     if (st === "sold_out") e.soldDays++;
@@ -110,10 +119,6 @@ function aggregateByProperty(rows) {
     e.excludedRoomTypeSamples += num(r.excluded_room_type_price_sample_count) || 0;
     e.unknownRoomCount += num(r.unknown_room_basis_count) || 0;
     if ((r.latest_collected_at_jst || "") > e.latest) e.latest = r.latest_collected_at_jst || "";
-    if (rankConf(r.room_basis_confidence) > rankConf(e.roomBasisConf)) e.roomBasisConf = r.room_basis_confidence || "low";
-    if (rankConf(r.price_confidence) > rankConf(e.priceConf)) e.priceConf = r.price_confidence || "low";
-    if (rankConf(r.price_basis_confidence) > rankConf(e.basisConf)) e.basisConf = r.price_basis_confidence || "low";
-    if (rankConf(r.price_coverage_confidence) > rankConf(e.coverageConf)) e.coverageConf = r.price_coverage_confidence || "low";
     if (rankConf(r.inventory_confidence) > rankConf(e.invConf)) e.invConf = r.inventory_confidence || "low";
     m.set(name, e);
   });
@@ -159,9 +164,10 @@ function confidenceLabel(c) { return c === "high" ? "高" : c === "medium" ? "�
 function confidenceHelp(c) { return c === "high" ? "価格判断に使いやすい" : c === "medium" ? "参考にできる" : "注意して見る"; }
 // Plain-Japanese reason for the price confidence level (Booking room-basis aware).
 function priceConfidenceReasonText(p) {
-  if (p.priceConf === "high") return "高: Bookingで二人用標準部屋を確認";
+  if (p.priceConf === "high") return "直接比較の条件を満たす2名用標準客室の料金です。";
+  if (p.hasDirectional) return "値動きの方向をみる参考料金を含みます。総額の直接比較には使えません。";
   if (p.priceConf === "medium") return p.confirmedTwoPerson > 0 ? "中: 二人用標準部屋を確認（単独ソース）" : "中: Bookingで二人用標準部屋の可能性が高い";
-  if (p.medianPrice == null) return "低: 二人用標準部屋の価格が未取得のため参考値";
+  if (p.medianPrice == null) return "直近48時間に比較条件を満たす料金がありません。";
   if (p.roomOnlySamples === 0 && p.unknownMealCount > 0) return "低: 素泊まり判定未確定のため参考値";
   return "低: 部屋タイプ未確定のため参考値";
 }
@@ -332,9 +338,9 @@ function renderFacilities() {
   const cards = props.map((p) => facilityCard(p, prevMap.get(p.name), ref)).join("");
   return `<section class="panel">
     <h2>宿ごとの状況</h2>
-    <p class="chart-desc">選択期間における宿ごとの表示価格・販売状況。<b>比較用価格</b>は、食事条件と部屋条件をなるべく揃えた（素泊まり・2人用標準部屋）価格比較用の表示価格です。条件が揃わない場合は価格信頼度を下げています。<b>価格帯</b>はこの期間の宿全体の中でのざっくりした相対感です。詳しい内訳（食事・部屋タイプの件数など）は各行の「詳細」から確認できます。</p>
+    <p class="chart-desc"><b>比較用価格</b>は、集計日の翌日から90日間を対象に、直近48時間の2名1室・素泊まりの掲載料金を使います。期間の価格信頼度には、集計に使った日のうち最も低い判定を表示します。<b>価格帯</b>はこの期間の宿全体の中でのざっくりした相対感です。詳しい内訳（食事・部屋タイプの件数など）は各行の「詳細」から確認できます。</p>
     <table class="desktop-table">
-      ${tableCaption("宿ごとの状況", "宿ごとの比較用価格・販売状況・価格帯・前回比・価格信頼度・空き状況信頼度・観測サイト数。価格判断に使える数字かは信頼度で判断してください。", props.length)}
+      ${tableCaption("宿ごとの状況", "宿ごとの比較用価格・販売状況・価格帯・前回比・価格信頼度・空き状況信頼度・観測サイト数。空き状況の信頼度は、価格の判定には使いません。", props.length)}
       <thead><tr><th>宿名</th><th>販売状況</th><th>比較用価格</th><th>価格帯</th><th>前回比</th><th>価格信頼度</th><th>空き状況信頼度</th><th>観測サイト数</th><th>最終確認</th><th>詳細</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
@@ -373,6 +379,17 @@ function facilityCard(p, prev, ref) {
   const band = priceBandLabel(p.medianPrice, ref);
   return `<details class="facility-card"><summary><div class="fc-top"><div><div class="fc-name">${esc(p.name)}</div><div class="chips">${p.own ? `<span class="badge badge-blue">自社</span>` : ""}${p.comp ? `<span class="badge badge-purple">重点</span>` : ""}</div></div>${statusPill(p.status)}</div><div class="fc-grid"><div><div class="k">比較用価格</div><strong>${yen(p.medianPrice)}</strong></div><div><div class="k">価格帯</div>${bandPill(band)}</div><div><div class="k">前回比</div><strong class="${d.cls}">${d.text}</strong></div><div><div class="k">観測サイト数</div>${p.srcMax}</div><div><div class="k">価格信頼度</div>${confPill(p.priceConf)}</div><div><div class="k">空き状況信頼度</div>${confPill(p.invConf)}</div></div></summary>${facilityDetailGrid(p)}<div class="metric-sub">最終確認: ${shortTs(p.latest)}</div></details>`;
 }
+function matchedPriceSummary(meta) {
+  const c = meta?.price_comparison;
+  const gap = meta?.competitor_vs_own_price_gap;
+  if (!c || c.status !== "comparable" || c.own_count !== 2 || !(c.competitor_count > 0) ||
+      !Number.isFinite(gap) || !c.checkin || !c.source) {
+    return "自社2施設と重点競合の料金差は比較不能です。直近48時間に同じ宿泊日・販売元・客室条件を満たす直接比較用の料金がそろっていません。";
+  }
+  return "直近48時間で比較できる最短の宿泊日 " + esc(c.checkin) + "（" + esc(c.source) + "、2名1室1泊）。" +
+    "重点競合" + esc(String(c.competitor_count)) + "施設の中央値 " + yen(c.competitor_median) +
+    " と自社2施設の平均との差は " + (gap > 0 ? "+" : "") + yen(gap) + " です。";
+}
 function renderCompetitors() {
   const props = aggregateByProperty(baseRows().filter((r) => isTrue(r.is_room_only_comp)));
   const ref = refMedian(props);
@@ -384,6 +401,7 @@ function renderCompetitors() {
   return `<section class="panel">
     <h2>重点競合（HAMMOND / OAKHILL / 吉田屋）</h2>
     <p class="chart-desc">素泊まり競合の販売状況・比較用価格・期間中の販売不可日数。PMS実在庫ではなくOTA表示から見た状況です。対象期間: ${esc(periodText())} ／ 観測サイト: ${esc(srcLabel())}</p>
+    <p class="chart-desc">${matchedPriceSummary(state.meta)}</p>
     <div class="comp-grid">${cards}</div>
   </section>`;
 }
@@ -413,7 +431,8 @@ function renderDataStatus() {
     <ul class="data-guide">
       <li>このBIは Booking / Jalan / Rakuten の表示価格・販売可否を統合した市場観測です。</li>
       <li>PMS実在庫、実予約数、実稼働率ではありません。</li>
-      <li>価格（比較用価格）は、食事条件と部屋条件をなるべく揃えた比較用の表示価格です。</li>
+      <li>集計時点から48時間以内の掲載料金を使用します。販売状況を判定できた件数には売切れも含みます。</li>
+      <li>翌日から90日間の施設・宿泊日 ${esc(meta.display_price_quality?.scope_rows ?? "—")}件のうち、比較用価格あり ${esc(meta.display_price_quality?.priced_rows ?? "—")}件、うち高信頼 ${esc(meta.display_price_quality?.high ?? "—")}件。市場価格マップでは過去の観測も確認できます。</li>
       <li>信頼度が低い価格は、価格判断では参考扱いにしてください（高: 価格判断に使いやすい／中: 参考にできる／低: 注意して見る）。</li>
       <li>「市場の詰まり具合」は、OTA上で販売不可と見えた宿の割合を参考にしています。PMS実在庫ではありません。</li>
       <li>喜らくは全OTA（じゃらん 喜らく / Booking ZAO SPA HOTEL Kiraku）を同一施設に統合して表示しています。</li>
@@ -456,16 +475,29 @@ function showToast(message) {
   const t = $("#toast"); t.textContent = message; t.hidden = false;
   clearTimeout(showToast.timer); showToast.timer = setTimeout(() => { t.hidden = true; }, 1800);
 }
+async function checkedPriceRows(meta, csv) {
+  const quality = meta?.display_price_quality;
+  if (!quality?.csv_sha256 || !quality.as_of || quality.as_of !== meta.generated_at_jst) {
+    throw new Error("価格の検証情報がありません。再読込してください。");
+  }
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(csv));
+  const digest = Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
+  if (digest !== quality.csv_sha256) throw new Error("価格と集計情報の更新時刻が異なります。再読込してください。");
+  return parseCSV(csv);
+}
+
 async function loadData({ force = false } = {}) {
   state.loading = true; state.error = ""; render();
   try {
     const bust = force ? Date.now() : "initial";
     const [metaRes, csvRes] = await Promise.all([fetch(`data/metadata.json?v=${bust}`), fetch(`data/zmi_market_unified.csv?v=${bust}`)]);
     if (!csvRes.ok) throw new Error(`CSV fetch failed: ${csvRes.status}`);
-    state.meta = metaRes.ok ? await metaRes.json() : null;
-    state.rows = parseCSV(await csvRes.text());
+    const meta = metaRes.ok ? await metaRes.json() : null;
+    state.rows = await checkedPriceRows(meta, await csvRes.text());
+    state.meta = meta;
     readUrlState(); initPeriods(); syncControls(); syncUrlState(); showToast(force ? "最新データを再読込しました" : "データを読み込みました");
   } catch (err) {
+    state.rows = []; state.meta = null;
     state.error = `データ読込に失敗しました: ${err.message}`;
   } finally {
     state.loading = false; render();

@@ -1,3 +1,4 @@
+import { isCivilDate, isFutureStay } from "./collectionStayDate";
 // Phase AUTO-RUNNER08X - gated Booking collector preview runner (pure helpers).
 //
 // This module contains NO browser/network code. It builds the bounded target
@@ -65,17 +66,16 @@ export interface TargetCell {
   url_sanitized: string;
 }
 
-// Forced spot-check dates first (always retained), then upcoming Saturdays
-// (near-term first) plus one peak date, capped to MAX_DATES_PER_PROPERTY *
-// multiplier + forced count. multiplier defaults to 1 and forcedDates to [] so
-// the baseline returns the original two Saturdays + peak (3 dates). Deterministic.
-export function selectPreviewDates(todayIso: string, peakDateIso: string, multiplier = 1, forcedDates: readonly string[] = []): string[] {
-  const dates = [...forcedDates, ...nextSaturdays(todayIso, expandedSaturdayCount(multiplier)), peakDateIso];
-  const unique: string[] = [];
-  for (const d of dates) {
-    if (!unique.includes(d)) unique.push(d);
-  }
-  return unique.slice(0, datesPerProperty(multiplier) + forcedDates.length);
+// Keep the page budget when a seasonal sample has expired. Invalid or
+// duplicate forced dates cannot increase that budget.
+export function selectPreviewDates(todayIso: string, peakDateIso = "", multiplier = 1, forcedDates: readonly string[] = []): string[] {
+  if (!isCivilDate(todayIso)) return [];
+  const forced = [...new Set(forcedDates.filter(d => isFutureStay(d, todayIso)))];
+  const count = expandedSaturdayCount(multiplier);
+  const saturdays = nextSaturdays(todayIso, count + 1);
+  const peak = isFutureStay(peakDateIso, todayIso) ? [peakDateIso] : [];
+  return [...new Set([...forced, ...saturdays.slice(0, count), ...peak, ...saturdays.slice(count)])]
+    .slice(0, datesPerProperty(multiplier) + forced.length);
 }
 
 export function buildTargetMatrix(

@@ -1,6 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { detectPriceChanges } from "../src/services/priorityPriceChangeDetection";
 import type { PriceHistoryInputRow } from "../src/services/priceHistorySignals";
+
+beforeAll(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-07-04T13:35:00+09:00"));
+});
+afterAll(() => { vi.useRealTimers(); });
 
 function row(over: Partial<PriceHistoryInputRow> = {}): PriceHistoryInputRow {
   return {
@@ -12,13 +18,19 @@ function row(over: Partial<PriceHistoryInputRow> = {}): PriceHistoryInputRow {
     occupancy_basis: "2_adults_1_rooms",
     availability_status_raw: "available",
     normalized_total_price: 14800,
-    basis_confidence: "B",
+    basis_confidence: "A",
+    evidence: {
+      rowHash: "a".repeat(64), direct: true, excludedFalse: true, identityMatch: true,
+      priceGrade: "A", priceBasis: "total", taxBasis: "included", scope: "2_adults_1_room_1_night",
+      children: "0", nights: "1", currency: "JPY", soldOut: over.availability_status_raw === "sold_out" ? "sold_out" : "not_sold_out",
+      checkout: new Date(Date.parse(over.checkin_date ?? "2026-08-03") + 86_400_000).toISOString().slice(0, 10)
+    },
     warning_flags: "",
     source_classification: "",
     dp_exclusion_reason: "",
     is_price_excluded_from_dp: false,
     is_price_usable_for_dp_directional: true,
-    basis_note: "",
+    basis_note: "room_basis=confirmed_two_person_standard_room",
     room_type_key: "",
     ...over
   };
@@ -103,7 +115,7 @@ describe("PRICING-CRITICAL01 - price change detection (§12.9)", () => {
     expect(changes).toHaveLength(0);
   });
 
-  it("14245 -> 15400 still reports normally when a bad ¥100 observation is skipped over", () => {
+  it("no direct price alert across an intervening bad ¥100 observation", () => {
     const changes = detectPriceChanges({
       rows: [
         row({ observed_at: "2026-07-01T13:35:00+09:00", normalized_total_price: 14245 }),
@@ -113,10 +125,7 @@ describe("PRICING-CRITICAL01 - price change detection (§12.9)", () => {
       properties: [HAMMOND_REF],
       targetType: "competitor"
     });
-    expect(changes).toHaveLength(1);
-    expect(changes[0]!.previous_price).toBe(14245);
-    expect(changes[0]!.latest_price).toBe(15400);
-    expect(changes[0]!.direction).toBe("up");
+    expect(changes).toEqual([]);
   });
 
   it("different checkin dates are compared separately, not against each other", () => {

@@ -10,15 +10,12 @@
 // observations. No scraping, no live collection, no history write.
 
 import {
-  deriveMealBasis,
-  deriveRoomBasis,
-  normalizeStatus,
   parseHistoryForPriceHistory,
   type NormalizedStatus,
   type PriceHistoryInputRow
 } from "./priceHistorySignals";
 import { isOwnProperty } from "./biWebDataExport";
-import { validatePrimaryPriceNumeric } from "./pricePlausibilityGuard";
+import { comparablePrices, latestAttempts, sameStay, type BiAnchor } from "./biComparisonQuality";
 
 export type MovementType =
   | "price_up_available"
@@ -85,56 +82,6 @@ export interface MarketDpPressureRow {
 const MARKET_SOURCES = new Set(["booking", "jalan", "rakuten"]);
 const OWN_NAME_RE = /三浦屋|miuraya|喜らく|kiraku/iu; // belt-and-suspenders over isOwnProperty
 
-function isMarketRow(row: PriceHistoryInputRow): boolean {
-  if (!MARKET_SOURCES.has(row.source)) return false;
-  if (isOwnProperty(row.property_name) || OWN_NAME_RE.test(row.property_name)) return false;
-  return true;
-}
-
-function mealOk(meal: string): boolean {
-  return meal === "assumed_room_only" || meal === "confirmed_room_only";
-}
-function roomWeight(room: string): number {
-  if (room === "confirmed_two_person_standard_room") return 1.0;
-  if (room === "probable_two_person_standard_room") return 0.6;
-  return 0;
-}
-function confLabel(room: string): "high" | "medium" | "low" {
-  if (room === "confirmed_two_person_standard_room") return "high";
-  if (room === "probable_two_person_standard_room") return "medium";
-  return "low";
-}
-
-interface Anchor {
-  row: PriceHistoryInputRow;
-  status: NormalizedStatus;
-  price: number | null;
-  meal: string;
-  room: string;
-  eligiblePriced: boolean; // available, room-only, conf/probable, priced, usable, not excluded
-}
-
-function toAnchor(row: PriceHistoryInputRow): Anchor {
-  const status = normalizeStatus(row.availability_status_raw);
-  const meal = deriveMealBasis(row);
-  const room = deriveRoomBasis(row);
-  const rawPrice = Number.isFinite(row.normalized_total_price as number) ? row.normalized_total_price : null;
-  // Implausible Booking prices (e.g. ¥100 from a DOM-extraction defect, already
-  // committed to append-only history) must not feed price-movement / DP-pressure
-  // evidence — treat them as unpriced, same as priceOf() in
-  // priorityPriceChangeDetection.ts.
-  const plausible = rawPrice === null ? true : !validatePrimaryPriceNumeric({ source: row.source, propertyName: row.property_name, price: rawPrice }).data_quality_suspect;
-  const price = plausible ? rawPrice : null;
-  const eligiblePriced =
-    status === "available" &&
-    mealOk(meal) &&
-    roomWeight(room) > 0 &&
-    price !== null &&
-    row.is_price_usable_for_dp_directional &&
-    row.is_price_excluded_from_dp !== true;
-  return { row, status, price, meal, room, eligiblePriced };
-}
-
 function hoursBetween(aIso: string, bIso: string): number | null {
   const a = Date.parse(aIso);
   const b = Date.parse(bIso);
@@ -164,100 +111,74 @@ const MOVEMENT_SCORE: Record<MovementType, number> = {
   not_comparable: 0
 };
 
-function buildMovementForGroup(rows: PriceHistoryInputRow[]): MarketPriceMovementRow | null {
-  const sorted = [...rows].sort((a, b) => a.observed_at.localeCompare(b.observed_at));
-  const anchors = sorted.map(toAnchor);
-  const latest = anchors[anchors.length - 1]!;
-  const prevObs = anchors.length >= 2 ? anchors[anchors.length - 2]! : null;
-  const priced = anchors.filter((a) => a.eligiblePriced);
-  const lastPriced = priced[priced.length - 1] ?? null;
-  const priorPriced = priced[priced.length - 2] ?? null;
-  const base = sorted[0]!;
-
-  // Weighting comes from the last available room-only anchor (the price we trust).
-  const weightRow = lastPriced ?? null;
-  const room = weightRow?.room ?? latest.room;
-  const meal = weightRow?.meal ?? latest.meal;
-  const rWeight = weightRow ? roomWeight(weightRow.room) : 0;
-  const priceConf = confLabel(weightRow?.room ?? "unknown_room_basis");
-  const roomConf = confLabel(weightRow?.room ?? "unknown_room_basis");
-  const rowWeight = Number((rWeight * rWeight).toFixed(4)); // price_conf_weight * room_basis_weight (both from room basis)
-
+function buildMovementForGroup(rows: PriceHistoryInputRow[], asOf: number): MarketPriceMovementRow {
+  const attempts = latestAttempts(rows, asOf);
+  const current = attempts[0]!;
+  const previous = attempts[1];
+  const prior = attempts[2];
   let movement: MovementType = "not_comparable";
-  let prevAnchor: Anchor | null = null;
-  let curAnchor: Anchor = latest;
-  let deltaAbs: number | null = null;
-  let deltaPct: number | null = null;
-  let mag: "strong" | "meaningful" | "noise" | "none" = "none";
-
-  const trend = (a: Anchor, b: Anchor): { abs: number; pct: number; m: "strong" | "meaningful" | "noise" } => {
-    const abs = (b.price as number) - (a.price as number);
-    const pct = a.price ? abs / (a.price as number) : 0;
-    return { abs, pct, m: magnitude(abs, pct) };
+  let delta: number | null = null;
+  let pct: number | null = null;
+  let mag: MarketPriceMovementRow["movement_magnitude"] = "none";
+  const interval = previous ? hoursBetween(previous.row.observed_at, current.row.observed_at) : null;
+  const compare = (a: BiAnchor, b: BiAnchor) => {
+    delta = b.price! - a.price!;
+    pct = Number((delta / a.price!).toFixed(4));
+    mag = magnitude(delta, delta / a.price!);
+    return { delta, mag };
   };
-
-  if (priced.length === 0) {
-    movement = "not_comparable";
-  } else if (latest.status === "available") {
-    if (prevObs && (prevObs.status === "sold_out" || prevObs.status === "not_listed")) {
-      movement = "newly_available";
-      prevAnchor = prevObs;
-      curAnchor = latest;
-    } else if (priorPriced && lastPriced) {
-      const t = trend(priorPriced, lastPriced);
-      deltaAbs = t.abs; deltaPct = Number(t.pct.toFixed(4)); mag = t.m;
-      prevAnchor = priorPriced; curAnchor = lastPriced;
-      if (t.abs === 0) movement = "same_price_available";
-      else if (t.m === "noise") movement = "noise";
-      else movement = t.abs > 0 ? "price_up_available" : "price_down_available";
-    } else {
-      movement = "unknown"; // single observation, no prior to compare
-    }
-  } else if (latest.status === "sold_out") {
-    if (priorPriced && lastPriced) {
-      const t = trend(priorPriced, lastPriced);
-      deltaAbs = t.abs; deltaPct = Number(t.pct.toFixed(4)); mag = t.m;
-      prevAnchor = lastPriced; curAnchor = latest;
-      if (t.m !== "noise" && t.abs > 0) movement = "sold_out_after_price_up";
-      else if (t.m !== "noise" && t.abs < 0) movement = "sold_out_after_price_down";
-      else movement = "sold_out_after_same_price";
-    } else if (lastPriced) {
+  if (!previous && current.eligiblePriced) movement = "unknown";
+  if (previous && sameStay(previous, current)) {
+    if (comparablePrices(previous, current)) {
+      const t = compare(previous, current);
+      movement = t.delta === 0 ? "same_price_available" : t.mag === "noise" ? "noise"
+        : t.delta > 0 ? "price_up_available" : "price_down_available";
+    } else if (current.status === "sold_out" && previous.tier === "direct") {
       movement = "newly_sold_out";
-      prevAnchor = lastPriced; curAnchor = latest;
-    } else {
-      movement = "not_comparable";
+      if (prior && comparablePrices(prior, previous)) {
+        const t = compare(prior, previous);
+        movement = t.mag === "noise" ? "sold_out_after_same_price"
+          : t.delta > 0 ? "sold_out_after_price_up" : "sold_out_after_price_down";
+      }
+    } else if (previous.status === "sold_out" && current.tier === "direct") {
+      movement = "newly_available";
     }
-  } else {
-    movement = "unknown";
   }
 
-  const prevForOut = prevAnchor ?? prevObs ?? null;
-  const score = Number((MOVEMENT_SCORE[movement] * rowWeight).toFixed(4));
-
+  // Directional observations can describe a trend, but never vote in
+  // pressure. Zero weight excludes the observation from denominator and time.
+  const votes = movement !== "unknown" && movement !== "not_comparable" &&
+    current.tier !== "directional" && previous?.tier !== "directional";
+  const confirmed = current.room === "confirmed_two_person_standard_room";
+  const confidence = votes ? (confirmed ? "high" : "medium") : current.tier === "directional" ? "medium" : "low";
+  const rowWeight = votes ? (confirmed ? 1 : 0.36) : 0;
+  const describe = (a: BiAnchor) => [a.tier, a.row.basis_confidence, a.row.evidence?.priceGrade,
+    a.row.evidence?.rowHash].join("/");
   return {
-    source: base.source,
-    canonical_property_name: base.property_name,
-    checkin: base.checkin_date,
-    previous_observed_at: prevForOut?.row.observed_at ?? "",
-    latest_observed_at: curAnchor.row.observed_at,
-    observation_interval_hours: prevForOut ? hoursBetween(prevForOut.row.observed_at, curAnchor.row.observed_at) : null,
-    previous_availability_status: prevForOut?.status ?? "unknown",
-    latest_availability_status: latest.status,
-    previous_price: prevForOut?.eligiblePriced ? prevForOut.price : (prevAnchor?.price ?? null),
-    latest_price: latest.eligiblePriced ? latest.price : null,
-    price_delta_abs: deltaAbs,
-    price_delta_pct: deltaPct,
+    source: current.row.source,
+    canonical_property_name: current.row.property_name,
+    checkin: current.row.checkin_date,
+    previous_observed_at: previous?.row.observed_at ?? "",
+    latest_observed_at: current.row.observed_at,
+    observation_interval_hours: interval,
+    previous_availability_status: previous?.status ?? "unknown",
+    latest_availability_status: current.status,
+    previous_price: previous?.price ?? null,
+    latest_price: current.price,
+    price_delta_abs: delta,
+    price_delta_pct: pct,
     movement_type: movement,
     movement_magnitude: mag,
-    meal_basis: meal,
-    room_basis: room,
-    price_confidence: priceConf,
-    room_basis_confidence: roomConf,
+    meal_basis: current.meal,
+    room_basis: current.room,
+    price_confidence: confidence,
+    room_basis_confidence: confidence,
     row_weight: rowWeight,
-    movement_score: score,
-    last_available_price: lastPriced?.price ?? null,
+    movement_score: votes ? Number((MOVEMENT_SCORE[movement] * rowWeight).toFixed(4)) : 0,
+    last_available_price: current.status === "sold_out" && votes ? previous!.price : current.price,
     is_own_property: false,
-    notes: "inventory_dp_pressure_proxy"
+    notes: ["inventory_dp_pressure_proxy", votes ? "voting" : "no_vote",
+      ...attempts.slice(0, current.status === "sold_out" ? 3 : 2).map(describe)].join(";")
   };
 }
 
@@ -269,7 +190,7 @@ export interface BuildMovementResult {
 
 // Build one movement row per (source, canonical_property_name, checkin) group,
 // over MARKET (non-own) rows only.
-export function buildMarketPriceMovements(rows: readonly PriceHistoryInputRow[]): BuildMovementResult {
+export function buildMarketPriceMovements(rows: readonly PriceHistoryInputRow[], asOf = Date.now()): BuildMovementResult {
   let ownPropertyRows = 0;
   const groups = new Map<string, PriceHistoryInputRow[]>();
   for (const r of rows) {
@@ -283,7 +204,7 @@ export function buildMarketPriceMovements(rows: readonly PriceHistoryInputRow[])
   }
   const movements: MarketPriceMovementRow[] = [];
   for (const list of groups.values()) {
-    const m = buildMovementForGroup(list);
+    const m = buildMovementForGroup(list, asOf);
     if (m) movements.push(m);
   }
   movements.sort((a, b) => (a.checkin === b.checkin ? `${a.source}|${a.canonical_property_name}`.localeCompare(`${b.source}|${b.canonical_property_name}`) : a.checkin.localeCompare(b.checkin)));
@@ -313,7 +234,7 @@ const SOLD_OUT_TRANSITIONS = new Set<MovementType>([
 export function buildDpPressureByCheckin(movements: readonly MarketPriceMovementRow[]): MarketDpPressureRow[] {
   const byCheckin = new Map<string, MarketPriceMovementRow[]>();
   for (const m of movements) {
-    if (m.movement_type === "not_comparable" || m.movement_type === "unknown") continue;
+    if (!(m.row_weight > 0) || m.is_own_property || m.movement_type === "not_comparable" || m.movement_type === "unknown") continue;
     const list = byCheckin.get(m.checkin) ?? [];
     list.push(m);
     byCheckin.set(m.checkin, list);
@@ -408,7 +329,11 @@ export function assembleMovementArtifacts(historyFiles: readonly { filename: str
   notComparableRows: number;
 } {
   const parsed = parseHistoryForPriceHistory(historyFiles);
-  const { movements, ownPropertyRows, notComparableRows } = buildMarketPriceMovements(parsed.rows);
+  return assembleParsedMovements(parsed.rows, Date.now());
+}
+
+export function assembleParsedMovements(rows: readonly PriceHistoryInputRow[], asOf: number) {
+  const { movements, ownPropertyRows, notComparableRows } = buildMarketPriceMovements(rows, asOf);
   const dpPressure = buildDpPressureByCheckin(movements);
   return { movements, dpPressure, ownPropertyRows, notComparableRows };
 }

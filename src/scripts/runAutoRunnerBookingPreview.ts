@@ -1,3 +1,4 @@
+import { collectionDay, InvalidCollectionStay, requireFutureStay } from "../services/collectionStayDate";
 // Phase AUTO-RUNNER08X - gated Booking collector preview runner (driver).
 //
 // Fail-closed by default: without COLLECT_BOOKING=1 it builds the bounded target
@@ -49,7 +50,6 @@ import {
 
 const REPORT_DIR = ".data/reports/source-discovery";
 const DEBUG_ROOT = ".data/debug/auto-runner-booking-preview";
-const PEAK_DATE = "2026-08-10"; // known major/peak sample date (Obon period)
 const USER_AGENT =
   "Mozilla/5.0 (compatible; zao-market-intelligence-booking-preview/0.1; low-volume bounded preview)";
 
@@ -73,10 +73,6 @@ function jstIso(): string {
   return `${formatted.replace(" ", "T")}+09:00`;
 }
 
-function todayUtcYmd(): string {
-  const d = new Date();
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
-}
 
 function writeJson(path: string, value: unknown): void {
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, "utf8");
@@ -116,6 +112,7 @@ async function collectLive(
       let bodyText = "";
       let error = "";
       try {
+        requireFutureStay(cell.checkin, "booking", probeUrl);
         const response = await page.goto(probeUrl, { waitUntil: "domcontentloaded", timeout: timeoutMs });
         loaded = response !== null;
         httpStatus = response?.status() ?? 0;
@@ -125,6 +122,7 @@ async function collectLive(
         bodyText = await page.locator("body").innerText({ timeout: 8_000 }).catch(() => "");
         await page.screenshot({ path: screenshotPath, fullPage: true }).catch(() => undefined);
       } catch (caught) {
+        if (caught instanceof InvalidCollectionStay) continue;
         error = caught instanceof Error ? caught.message : String(caught);
         finalUrl = page.url() || probeUrl;
       } finally {
@@ -190,7 +188,7 @@ async function run(): Promise<PreviewResult> {
   const multiplier = resolveCrawlVolumeMultiplier(process.env);
   const forcedCheckin = resolveForcedCheckinDates(process.env);
   if (forcedCheckin.invalid.length > 0) console.warn(`warning_invalid_forced_checkin_dates=${forcedCheckin.invalid.join(",")}`);
-  const dates = selectPreviewDates(todayUtcYmd(), PEAK_DATE, multiplier, forcedCheckin.valid);
+  const dates = selectPreviewDates(collectionDay(), undefined, multiplier, forcedCheckin.valid);
   const targetMatrix = buildTargetMatrix(VERIFIED_BOOKING_TARGETS, dates, multiplier, forcedCheckin.valid.length);
   const pageCap = enforcePageCap(targetMatrix, multiplier, forcedCheckin.valid.length);
 

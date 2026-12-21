@@ -7,6 +7,7 @@
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { collectionDay, isFutureStay } from "./collectionStayDate";
 import {
   buildRowHash,
   buildRowId,
@@ -37,7 +38,7 @@ import {
   type JalanProbeTarget
 } from "./jalanBoundedCollectionProbeImproved";
 import { liveJalanTargets } from "./marketRefreshTargetUniverse";
-import { datesPerProperty, expandedSaturdayCount, scaleCap } from "./crawlVolumeConfig";
+import { scaleCap } from "./crawlVolumeConfig";
 
 export type AutoRunnerMarketRefreshDecision =
   | "auto_runner_market_refresh_ready_not_run"
@@ -65,7 +66,7 @@ export const MAX_JALAN_PAGES = 15;
 export const MAX_TOTAL_LIVE_PAGES = 30;
 export const STAY_SCOPE = "2_adults_1_room_1_night";
 export const SOURCE_PHASE = "AUTO-RUNNER10X";
-export const PEAK_DATE = "2026-08-10";
+
 
 export interface GateEvaluation {
   gate: string;
@@ -105,7 +106,7 @@ export function buildBookingPlan(todayIso: string, multiplier = 1, forcedDates: 
   max_pages: number;
   page_cap_respected: boolean;
 } {
-  const dates = selectBookingPreviewDates(todayIso, PEAK_DATE, multiplier, forcedDates);
+  const dates = selectBookingPreviewDates(todayIso, undefined, multiplier, forcedDates);
   const matrix = buildBookingTargetMatrix(VERIFIED_BOOKING_TARGETS, dates, multiplier, forcedDates.length);
   const cap = enforceBookingPageCap(matrix, multiplier, forcedDates.length);
   const maxPages = scaleCap(MAX_BOOKING_PAGES, multiplier) + forcedDates.length * VERIFIED_BOOKING_TARGETS.length;
@@ -152,13 +153,12 @@ export const VERIFIED_JALAN_TARGETS = [
   { canonicalPropertyName: "JURIN", facilityTier: "tier_2" as const, jalanYadId: "yad332556", sourceUrl: "https://www.jalan.net/yad332556/" }
 ] as const;
 
-export function selectMarketRefreshDates(todayIso: string, peakDateIso = PEAK_DATE, multiplier = 1, forcedDates: readonly string[] = []): string[] {
-  const dates = [...forcedDates, ...nextSaturdays(todayIso, expandedSaturdayCount(multiplier)), peakDateIso];
-  return [...new Set(dates)].slice(0, datesPerProperty(multiplier) + forcedDates.length);
+export function selectMarketRefreshDates(todayIso: string, peakDateIso = "", multiplier = 1, forcedDates: readonly string[] = []): string[] {
+  return selectBookingPreviewDates(todayIso, peakDateIso, multiplier, forcedDates);
 }
 
 export function buildJalanTargetMatrix(todayIso: string, multiplier = 1, forcedDates: readonly string[] = []): JalanProbeTarget[] {
-  const dates = selectMarketRefreshDates(todayIso, PEAK_DATE, multiplier, forcedDates);
+  const dates = selectMarketRefreshDates(todayIso, undefined, multiplier, forcedDates);
   const targets: JalanProbeTarget[] = [];
   for (const property of VERIFIED_JALAN_TARGETS.slice(0, MAX_JALAN_PROPERTIES)) {
     for (const checkin of dates) {
@@ -197,7 +197,7 @@ export function buildPlannerDrivenBookingPlan(selectedBookingSlugs: readonly str
   // Only use planner-selected slugs; guard against unknown slugs.
   const knownSlugs = new Set(VERIFIED_BOOKING_TARGETS.map((t) => t.slug));
   const safeTargets = VERIFIED_BOOKING_TARGETS.filter((t) => selectedBookingSlugs.includes(t.slug) && knownSlugs.has(t.slug));
-  const dates = selectBookingPreviewDates(todayIso, PEAK_DATE);
+  const dates = selectBookingPreviewDates(todayIso);
   const matrix = buildBookingTargetMatrix(safeTargets, dates);
   const cap = enforceBookingPageCap(matrix);
   const selected = cap.selected.slice(0, MAX_BOOKING_PAGES);
@@ -335,7 +335,8 @@ export interface SourceLevelCheck {
 export function buildBookingSourceLevelCheck(rows: readonly BookingPreviewRow[], maxPages = MAX_BOOKING_PAGES): SourceLevelCheck {
   const screenshots = rows.filter((row) => row.screenshot_path !== "").length;
   const blocked = rows.some((row) => row.warning_flags.some((flag) => /captcha|security|login|blocked/iu.test(flag)));
-  const degraded = rows.some((row) => row.availability_status === "degraded_empty");
+  // An individual empty page is rejected by row policy; an all-empty batch remains source-wide refusal.
+  const degraded = rows.length > 0 && rows.every((row) => row.availability_status === "degraded_empty");
   return sourceLevel({
     source: "booking",
     executed_pages: rows.length,
@@ -567,6 +568,8 @@ function buildConflictDetail(input: {
 }
 
 export function buildAppendPlan(input: {
+  /** Both live runners supply the day again after network and preview work. */
+  appendDayJst?: string;
   bookingRows: readonly BookingPreviewRow[];
   jalanRows: readonly JalanImprovedPreviewRow[];
   existingKeys: readonly ExistingHistoryKey[];
@@ -579,10 +582,15 @@ export function buildAppendPlan(input: {
   const candidates: { source: "booking" | "jalan"; row: HistoryRow }[] = [];
   const rejected_rows: AppendPlan["rejected_rows"] = [];
   const price_sanity_excluded_records: PriceSanityExclusion[] = [];
+  const validStay = (row: {checkin: string; collected_at_jst: string}) => {
+    const at = Date.parse(row.collected_at_jst);
+    return Number.isFinite(at) && isFutureStay(row.checkin, collectionDay(at)) &&
+      (input.appendDayJst === undefined || isFutureStay(row.checkin, input.appendDayJst));
+  };
 
   if (input.bookingSourceCheck.append_allowed) {
     for (const row of input.bookingRows) {
-      const reason = bookingRowPolicyRejection(row);
+      const reason = validStay(row) ? bookingRowPolicyRejection(row) : "checkin_invalid_or_not_future_jst";
       if (reason !== "") { rejected_rows.push({ source: "booking", identity: `${row.property_slug}:${row.checkin}`, reason }); continue; }
       // 16X-C price sanity floor: an implausibly low directional candidate
       // price is excluded from append candidacy (identity untouched).
@@ -599,7 +607,7 @@ export function buildAppendPlan(input: {
 
   if (input.jalanSourceCheck.append_allowed) {
     for (const row of input.jalanRows) {
-      const reason = jalanRowPolicyRejection(row);
+      const reason = validStay(row) ? jalanRowPolicyRejection(row) : "checkin_invalid_or_not_future_jst";
       if (reason === "") candidates.push({ source: "jalan", row: jalanPreviewRowToHistoryRow(row) });
       else rejected_rows.push({ source: "jalan", identity: `${row.source_slug_or_code}:${row.checkin}`, reason });
     }
@@ -695,8 +703,39 @@ function appendIntradayNote(existingNote: string, detail: RowConflictDetail): st
   return existingNote.trim() === "" ? note : `${existingNote} | ${note}`;
 }
 
+// Closed diagnostics from the actual RAM preview, before source-wide rejection.
+// No URL, page text, warning text, new observation time or pricing admission.
+export function buildBookingPreviewRowPolicyDiagnostics(row: BookingPreviewRow) {
+  const availability = new Set(["available_price_basis", "sold_out_or_unavailable", "visible_no_safe_price", "degraded_empty", "blocked_captcha_or_security", "blocked_login_required", "not_found", "navigation_failed", "unexpected_error"]);
+  const date = (value: string) => /^\d{4}-\d{2}-\d{2}$/u.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value ? value : null;
+  const amount = (value: number | null) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1_000_000_000 ? value : null;
+  return {
+    schema: "BOOKING_PREVIEW_ROW_POLICY_DIAGNOSTICS_V1" as const,
+    source: row.source === "booking" ? "booking" : "UNKNOWN",
+    sourcePropertyId: /^[a-z0-9-]{1,96}$/u.test(row.property_slug) ? row.property_slug : null,
+    checkin: date(row.checkin), checkout: date(row.checkout),
+    availabilityStatus: availability.has(row.availability_status) ? row.availability_status : "UNKNOWN",
+    classification: row.classification === "directional" || row.classification === "excluded" ? row.classification : "UNKNOWN",
+    basisConfidence: row.basis_confidence === "directional_candidate_basis" || row.basis_confidence === "insufficient" ? row.basis_confidence : "UNKNOWN",
+    dpUsage: row.dp_usage === "directional_only" || row.dp_usage === "audit_only" ? row.dp_usage : "UNKNOWN",
+    previewDeclaredStayScope: row.stay_scope === "2_adults_1_room_1_night" ? row.stay_scope : "UNKNOWN",
+    tupleEvidence: "PREVIEW_DECLARED_SCOPE_NATIVE_DOCUMENT_PROOF_SEPARATE" as const,
+    primaryAmountJpy: amount(row.primary_price_numeric),
+    officialTaxFeeAdderJpy: amount(row.official_tax_fee_adder_numeric),
+    computedTotalWithTaxFeeJpy: amount(row.computed_total_with_tax_fee),
+    taxBasis: "NOT_RECORDED_IN_PREVIEW" as const,
+    originalCollectedAtJst: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?\+09:00$/u.test(row.collected_at_jst) && Number.isFinite(Date.parse(row.collected_at_jst)) ? row.collected_at_jst : null,
+    timestampRole: "ORIGINAL_RUN_COLLECTED_AT_NOT_PER_PAGE_PRICE_TIME" as const,
+    blockedOrLoginWarning: row.warning_flags.some(flag => /captcha|security|login|blocked/iu.test(flag)),
+    individualRowPolicyRejection: bookingRowPolicyRejection(row),
+    individualPolicyPassIsNotPriceAdmission: true,
+    priceAdmissionMeasured: false
+  };
+}
+
 function bookingRowPolicyRejection(row: BookingPreviewRow): string {
   if (row.source !== "booking") return "source_not_booking";
+  if (row.availability_status === "degraded_empty") return "source_degraded_page_detected";
   if (row.classification !== "directional" && row.classification !== "excluded") return "classification_not_allowed";
   if (row.classification === "directional") {
     if (row.primary_price_numeric === null) return "directional_missing_price";
@@ -1009,18 +1048,6 @@ export function renderMarketRefreshReport(input: {
   ].join("\n");
 }
 
-function nextSaturdays(todayIso: string, count: number): string[] {
-  const out: string[] = [];
-  const d = new Date(`${todayIso}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + 1);
-  while (out.length < count) {
-    if (d.getUTCDay() === 6) {
-      out.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`);
-    }
-    d.setUTCDate(d.getUTCDate() + 1);
-  }
-  return out;
-}
 
 function csvCell(value: string): string {
   return /[",\n\r]/u.test(value) ? `"${value.replace(/"/gu, "\"\"")}"` : value;

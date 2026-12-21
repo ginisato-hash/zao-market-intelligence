@@ -394,6 +394,17 @@ describe("ZMI-MKT-OBS01 - §17 data quality never defaults UNKNOWN to normal", (
     const quality = assessDataQuality({ stayDate: "2026-08-17", rows, expectedCompetitorCount: 3, nowIso: "2026-08-18T00:00:00+09:00" });
     expect(quality.tier).toBe("HIGH");
   });
+  it("ignores unkeyed product scarcity and unknown scope sell-outs even with a HIGH label", () => {
+    const input={stayDate:"2027-01-03",nowIso:"2026-12-21T17:10:00+09:00",expectedCompetitorCount:1};
+    const r=makeRow({propertyId:"hammond",stayDate:input.stayDate,observedAtJst:"2026-12-21T16:50:08+09:00",
+      roomProductKey:"",ratePlanKey:"",sourceQuality:"HIGH",observedPrice:53460,inventoryCount:1,
+      inventoryCountSemantics:"PUBLIC_SCARCITY_COUNT",inventoryScope:"PRODUCT"});
+    const rows=[r,{...r,observedAtJst:"2026-12-21T17:00:00+09:00",observedPrice:null,availabilityStatus:"SOLD_OUT" as const,
+      inventoryCount:null,inventoryScope:"UNKNOWN" as const,sourceQuality:"LOW" as const}];
+    expect(computeMarketCompressionRawFeatures({...input,rows})).toMatchObject({numericInventoryObservationCount:0,
+      sellOutTransitionCount:0,soldOutCompetitorCount:0,repeatedPairCount:0});
+    expect(assessDataQuality({...input,rows}).tier).toBe("LOW");
+  });
 });
 
 describe("ZMI-MKT-OBS01 - adjacent pairing builds real chronological time series", () => {
