@@ -174,7 +174,7 @@ function buildMovementForGroup(rows: PriceHistoryInputRow[], asOf: number): Mark
     price_confidence: confidence,
     room_basis_confidence: confidence,
     row_weight: rowWeight,
-    movement_score: Number((MOVEMENT_SCORE[movement] * rowWeight).toFixed(4)),
+    movement_score: votes ? Number((MOVEMENT_SCORE[movement] * rowWeight).toFixed(4)) : 0,
     last_available_price: current.status === "sold_out" && votes ? previous!.price : current.price,
     is_own_property: false,
     notes: ["inventory_dp_pressure_proxy", votes ? "voting" : "no_vote",

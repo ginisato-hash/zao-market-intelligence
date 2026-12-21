@@ -210,6 +210,22 @@ describe("AUTO-RUNNER16X-C - Booking price sanity floor", () => {
     expect(atFloor.price_sanity_excluded_records).toHaveLength(0);
   });
 
+  it("does not append the August 10 stale targets or cross midnight with yesterday's approval", () => {
+    const expired = { checkin: "2026-08-10", checkout: "2026-08-11", collected_at_jst: "2026-12-21T09:00:12+09:00" };
+    for (const r of [expired, { ...expired, collected_at_jst: "2026-08-09T23:59:55+09:00" }]) {
+      const plan = buildAppendPlan({ ...basePlan({ bookingRows: [bookingRow(r)], jalanRows: [jalanRow(r)] }), appendDayJst: "2026-08-10" });
+      expect(plan.approved_rows).toEqual([]);
+      expect(plan.rejected_rows.map(x=>x.reason)).toEqual(Array(2).fill("checkin_invalid_or_not_future_jst"));
+    }
+  });
+  it("does not give AUTO-RUNNER08X visible_no_safe_price a directional flag from room type", () => {
+    const r = bookingRow({ room_basis: "probable_two_person_standard_room", classification: "excluded",
+      dp_usage: "audit_only", availability_status: "visible_no_safe_price", primary_price_numeric: null,
+      basis_confidence: "insufficient" });
+    const plan = buildAppendPlan(basePlan({ bookingRows: [r], jalanRows: [] }));
+    expect(plan.approved_rows[0]).toMatchObject({ isPriceUsableForDpDirectional: false, isPriceExcludedFromDp: true,
+      dpExclusionReason: "price_observation_unverified", normalizedTotalPrice: null });
+  });
   it("does not affect sold_out / not_listed (no directional price) classifications", () => {
     // A jalan sold_out row carries no directional price; the booking floor must not touch it.
     const soldOut = jalanRow({ dp_usage: "excluded", availability_status: "sold_out", normalized_total_price: null, source_primary_price: null, is_price_usable_for_dp_directional: false });

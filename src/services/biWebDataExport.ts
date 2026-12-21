@@ -460,7 +460,7 @@ export function unifyByPropertyCheckin(latest: readonly BiHistoryRow[]): Unified
       room_basis_confidence: roomBasisConf,
       price_confidence_reason: priceConfidenceReason,
       low_confidence_reason: lowConfidenceReason,
-      inventory_confidence: inventoryConfidence(sourceCount),
+      inventory_confidence: inventoryConfidence(available + soldOut),
       latest_collected_at_jst: latestCollected,
       is_room_only_comp: (ROOM_ONLY_COMPS as readonly string[]).includes(first.canonical_property_name),
       is_own_property: (OWN_PROPERTIES as readonly string[]).includes(first.canonical_property_name),

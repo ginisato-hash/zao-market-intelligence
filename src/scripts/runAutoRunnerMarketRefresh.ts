@@ -454,6 +454,7 @@ async function run(): Promise<RunnerOutput> {
   };
 
   const appendPlan = buildAppendPlan({
+    appendDayJst: collectionDay(),
     bookingRows,
     jalanRows,
     existingKeys: readHistoryInventory().keys,

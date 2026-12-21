@@ -1,4 +1,4 @@
-import { isFutureStay, InvalidCollectionStay, requireFutureStay } from "../services/collectionStayDate";
+import { collectionDay, isFutureStay, InvalidCollectionStay, requireFutureStay } from "../services/collectionStayDate";
 import {loadCurrentCollectorQuoteReference} from '../services/currentCollectorQuoteReference';
 import {createAnonymousBookingCaptureContext} from '../services/bookingProductObservability';
 // Phase AUTO-RUNNER16X — rotating 2-hourly market refresh runner.
@@ -235,17 +235,22 @@ async function collectBookingLive(targets: readonly RotatingTarget[], debugPath:
           documentProof=await documentObserver!.bind({propertySlug:t.property_slug,checkin:t.checkin,checkout});
           documentProofState=documentProof?'BOUND_200':'UNVERIFIED';
         }
-        phase='DOM_READ';
-        finalUrl = page.url();
-        const baselineTitle = await page.title().catch(() => null);
-        pageTitle = baselineTitle ?? "";
-        const bodyDeadline = performance.now() + 8_000;
-        const baselineBody = await page.locator("body").innerText({ timeout: 8_000 }).catch(() => null);
-        bodyText = baselineBody ?? "";
         const fence = async () => {
           try { await documentProof!.assertUnchanged(); }
           catch { documentProofState = 'CHANGED'; pageGuard?.failInformationCleanup(); throw Error('CURRENT_DOCUMENT_CHANGED'); }
         };
+        phase='DOM_READ';
+        const bodyDeadline = performance.now() + 8_000;
+        if(documentProof && initialLoad && pageGuard?.stateVerified && !pageGuard.hardStop && !pageGuard.reason){
+          await initialLoad.settleBeforeSample?.(bodyDeadline);
+          await fence();
+        }
+        finalUrl = page.url();
+        const baselineTitle = await page.title().catch(() => null);
+        pageTitle = baselineTitle ?? "";
+        const remaining = bodyDeadline - performance.now();
+        const baselineBody = remaining > 0 ? await page.locator("body").innerText({ timeout: Math.max(1,Math.floor(remaining)) }).catch(() => null) : null;
+        bodyText = baselineBody ?? "";
         if (documentProof && pageGuard && baselineTitle !== null && baselineBody !== null && t.reason_codes.includes('LISTING_COMPARISON_REVISIT')) {
           firstComparisonText = { pageTitle, bodyText };
           const sample = await readComparisonBaseline({
@@ -515,7 +520,7 @@ async function run(): Promise<void> {
     // rejected as page_cap_exceeded.
     const bookingCheck = buildBookingSourceLevelCheck(bookingRows, caps.booking_pages_per_run);
     const jalanCheck = buildJalanSourceLevelCheck(jalanRows, caps.jalan_pages_per_run);
-    appendPlan = buildAppendPlan({ bookingRows, jalanRows, existingKeys: readExistingKeys(), bookingSourceCheck: bookingCheck, jalanSourceCheck: jalanCheck, bookingReportPath: "", bookingCsvPath: "" });
+    appendPlan = buildAppendPlan({ appendDayJst: collectionDay(), bookingRows, jalanRows, existingKeys: readExistingKeys(), bookingSourceCheck: bookingCheck, jalanSourceCheck: jalanCheck, bookingReportPath: "", bookingCsvPath: "" });
     sourceBlockReport = buildSourceBlockReport({ bookingSourceCheck: bookingCheck, jalanSourceCheck: jalanCheck, rejectedRows: appendPlan.rejected_rows });
 
     if (quoteReference.current() && appendPlan.append_allowed && appendPlan.new_row_count > 0) {

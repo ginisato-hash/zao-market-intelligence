@@ -12,6 +12,30 @@ const JST = 9 * HOUR;
 const EPSILON = 1e-12;
 const MIN_BASELINE_DATES = 3;
 
+// An owned browser may close cleanly after an incomplete capture. This check
+// supplements (never replaces) the final guard, attempt and source-hash checks.
+export function completeBroadObservation(r: Record<string,string>, reports: Input['reports']): boolean {
+    if (r.is_price_excluded_from_dp !== 'false' || r.dp_exclusion_reason !== '' ||
+        r.is_price_usable_for_dp_directional !== 'true' || r.sold_out_status !== 'not_sold_out' ||
+        r.availability_status !== 'available_price_basis' || r.stay_scope !== '2_adults_1_room_1_night' ||
+        !(Date.parse(r.checkin! + 'T00:00:00+09:00') > instant(r.collected_at_jst!))) return false;
+    const slot = /\/auto-runner-market-refresh-rotating\/(\d{8}_\d{6})\//u.exec(r.debug_artifact_path ?? '')?.[1];
+    const captures = slot && reports.get('auto_runner_market_refresh_rotating_' + slot)?.rate_cell_evidence?.captures;
+    const slug = r.source_slug_or_code || r.source_property_id;
+    if (!Array.isArray(captures)) return false;
+    const rows = captures.filter(c => c?.propertySlug === slug && c.stayDate === r.checkin && c.attemptedNetwork === true);
+    if (rows.length !== 1) return false;
+    const c = rows[0], p = c.previewRowPolicyDiagnostics, doc = c.currentDocumentHttpProof;
+    return c.status === undefined && c.blockStateVerified === true && c.httpStatus === 200 &&
+        doc?.schema === 'BOOKING_CURRENT_DOCUMENT_HTTP_PROOF_V1' && doc.status === 'BOUND_200' && doc.responseStatus === 200 &&
+        c.initialLoadReadiness?.status === 'QUIET_BEFORE_INFORMATION' && c.initialLoadReadiness.pendingRequests === 0 &&
+        c.initialLoadHandoffVerified === true && Number.isSafeInteger(c.cells) && c.cells > 0 && c.cells <= 3 &&
+        Array.isArray(c.problems) && c.problems.length === 0 &&
+        p?.source === 'booking' && p.sourcePropertyId === slug && p.checkin === r.checkin && p.checkout === r.checkout &&
+        p.primaryAmountJpy === Number(r.source_primary_price) && p.classification === 'directional' &&
+        p.availabilityStatus === r.availability_status && p.blockedOrLoginWarning === false && p.individualRowPolicyRejection === '';
+}
+
 function median(values: readonly number[]) {
     const ordered = [...values].sort((a, b) => a - b);
     const middle = Math.floor(ordered.length / 2);
@@ -129,10 +153,11 @@ export function analyzeZaoBroadMarketIndex(input: Input) {
             policy: cutoff === at ? policy : referencePolicy,
         });
         const inWindow = cutoff === at ? current.at > referenceAt : covered(current.at, referenceAt);
-        if (!diagnostic.currentUsable || !diagnostic.normalTerminalVerified || current.amount === null || !inWindow) {
+        const complete = completeBroadObservation(current.x.raw, input.reports);
+        if (!diagnostic.currentUsable || !diagnostic.normalTerminalVerified || current.amount === null || !inWindow || !complete) {
             if (cutoff === at) {
                 const code = !inWindow ? 'CURRENT_NOT_NEWER_THAN_REFERENCE' :
-                    diagnostic.firstExclusion ?? 'NORMAL_TERMINAL_UNVERIFIED';
+                    !complete ? 'BROAD_CAPTURE_INCOMPLETE' : diagnostic.firstExclusion ?? 'NORMAL_TERMINAL_UNVERIFIED';
                 const counts = dayFailures(group.date);
                 counts[code] = (counts[code] ?? 0) + 1;
             }

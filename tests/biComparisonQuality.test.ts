@@ -38,7 +38,7 @@ describe("BI comparison eligibility and provenance", () => {
   it("checks each display price against its own observation, even if another site just updated", () => {
     const stale = row("HAMMOND", 43410, 49);
     const newer = { ...row("HAMMOND", 31000), source: "jalan", availability_status_raw: "not_found" };
-    expect(view([stale, newer])).toMatchObject({ median_directional_price: null, price_confidence: "low", unified_availability_status: "available" });
+    expect(view([stale, newer])).toMatchObject({ median_directional_price: null, price_confidence: "low", unified_availability_status: "excluded", inventory_confidence: "low" });
     expect(view([row("HAMMOND", 45000, 48)])).toMatchObject({ median_directional_price: 45000, price_confidence: "high" });
     expect(view([directional(row("HAMMOND", 40000))])).toMatchObject({ median_directional_price: 40000, price_confidence: "medium" });
   });
@@ -128,7 +128,26 @@ describe("BI comparison eligibility and provenance", () => {
       row_weight: 0, price_confidence: "low", latest_price: null, movement_type: "not_comparable" });
     expect(m.notes).toContain("excluded");
   });
+  it.each([
+    ["おおみや", "2026-12-28", "family_or_suite", 80080, 118],
+    ["ル・ベール", "2026-12-29", "single", 21500, 108],
+    ["名湯舎 創", "2026-12-22", "family_or_suite", 45540, 126]
+  ] as const)("does not reopen %s using an excluded replacement", (name,date,room,amount,hours) => {
+    const latest=excluded(row(name,amount,0,date),"excluded_room_type_"+room);
+    const previous={...row(name,30000,hours,date),availability_status_raw:"sold_out",normalized_total_price:null,
+      evidence:{...latest.evidence!,soldOut:"sold_out",direct:true,priceGrade:"A"}};
+    const m=movement([previous,latest])[0]!;
+    expect(m).toMatchObject({movement_type:"not_comparable",latest_price:null,latest_availability_status:"unknown",row_weight:0,movement_score:0});
+    expect(view([latest])).toMatchObject({unified_availability_status:"excluded",inventory_confidence:"low"});
+  });
+  it("does not combine the two own-property prices on different stays or OTAs",()=>{
+    const miuraya=row("三浦屋",142929,1,"2026-12-31");
+    const kiraku={...row("ホテル喜らく",92048,1,"2027-01-02"),source:"jalan"};
+    expect(gap([miuraya,kiraku,row("JURIN",30690,2,"2026-12-31")])).toMatchObject({competitor_vs_own_price_gap:null});
+  });
   it("uses inclusive 48h and isolates remote monitoring, missing eligibility and unknown time", () => {
+    const probable = { ...row("JURIN", 18000), basis_note: "room_basis=probable_two_person_standard_room" };
+    expect(biAnchor(probable, now).tier).not.toBe("direct");
     expect(biAnchor(row("JURIN", 18000, 48), now).tier).toBe("direct");
     expect(biAnchor(row("JURIN", 18000, 48.001), now).price).toBeNull();
     for (const date of ["2026-08-10", "2026-12-21", "2028-02-29", "2029-02-01"]) {

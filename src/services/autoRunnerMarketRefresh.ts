@@ -7,6 +7,7 @@
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { collectionDay, isFutureStay } from "./collectionStayDate";
 import {
   buildRowHash,
   buildRowId,
@@ -567,6 +568,8 @@ function buildConflictDetail(input: {
 }
 
 export function buildAppendPlan(input: {
+  /** Both live runners supply the day again after network and preview work. */
+  appendDayJst?: string;
   bookingRows: readonly BookingPreviewRow[];
   jalanRows: readonly JalanImprovedPreviewRow[];
   existingKeys: readonly ExistingHistoryKey[];
@@ -579,10 +582,15 @@ export function buildAppendPlan(input: {
   const candidates: { source: "booking" | "jalan"; row: HistoryRow }[] = [];
   const rejected_rows: AppendPlan["rejected_rows"] = [];
   const price_sanity_excluded_records: PriceSanityExclusion[] = [];
+  const validStay = (row: {checkin: string; collected_at_jst: string}) => {
+    const at = Date.parse(row.collected_at_jst);
+    return Number.isFinite(at) && isFutureStay(row.checkin, collectionDay(at)) &&
+      (input.appendDayJst === undefined || isFutureStay(row.checkin, input.appendDayJst));
+  };
 
   if (input.bookingSourceCheck.append_allowed) {
     for (const row of input.bookingRows) {
-      const reason = bookingRowPolicyRejection(row);
+      const reason = validStay(row) ? bookingRowPolicyRejection(row) : "checkin_invalid_or_not_future_jst";
       if (reason !== "") { rejected_rows.push({ source: "booking", identity: `${row.property_slug}:${row.checkin}`, reason }); continue; }
       // 16X-C price sanity floor: an implausibly low directional candidate
       // price is excluded from append candidacy (identity untouched).
@@ -599,7 +607,7 @@ export function buildAppendPlan(input: {
 
   if (input.jalanSourceCheck.append_allowed) {
     for (const row of input.jalanRows) {
-      const reason = jalanRowPolicyRejection(row);
+      const reason = validStay(row) ? jalanRowPolicyRejection(row) : "checkin_invalid_or_not_future_jst";
       if (reason === "") candidates.push({ source: "jalan", row: jalanPreviewRowToHistoryRow(row) });
       else rejected_rows.push({ source: "jalan", identity: `${row.source_slug_or_code}:${row.checkin}`, reason });
     }

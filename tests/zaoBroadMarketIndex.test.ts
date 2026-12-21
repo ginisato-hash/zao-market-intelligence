@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { captureListingRunReport, readCapturedListingRunReport } from '../src/services/observedListingReportReceipt';
 import { analyzeZaoBroadMarketIndex } from '../src/services/zaoBroadMarketIndex';
 import { buildRowHash } from '../src/services/localHistorySchemaDesign';
 import { digest } from '../src/services/marketRowPriceQuality';
@@ -22,7 +24,7 @@ function fixtureRow(property: keyof typeof properties, date: string, observedAt:
         source: 'booking', source_phase: 'test', collector_stage: 'test', canonical_property_name: 'Fixture ' + property,
         source_slug_or_code: slug, source_property_id: property, checkin: date, checkout: stayEnd,
         collected_at_jst: observedAt, collected_date_jst: observedAt.slice(0, 10), stay_scope: '2_adults_1_room_1_night',
-        availability_status: 'available_price_basis', sold_out_status: 'not_sold_out',
+        availability_status: 'available_price_basis', sold_out_status: 'not_sold_out', is_price_excluded_from_dp: 'false', dp_exclusion_reason: '',
         source_primary_price: String(amount), normalized_total_price: String(amount), basis_confidence: 'B',
         source_classification: 'booking_assumed_room_only_two_person_standard', is_price_usable_for_dp_directional: 'true',
         property_identity_match: 'true', group_adults: '2', group_children: '0', no_rooms: '1', stay_nights: '1',
@@ -45,7 +47,12 @@ function fixtureRow(property: keyof typeof properties, date: string, observedAt:
         rate_cell_evidence: { captures: [] as object[] },
     };
     const captures = (report.rate_cell_evidence as { captures: object[] }).captures;
-    captures.push({ propertySlug: slug, stayDate: date, attemptedNetwork: true, completedAt: observedAt, pageFinalBlockStateVerified: true });
+    captures.push({ propertySlug: slug, stayDate: date, attemptedNetwork: true, completedAt: observedAt, pageFinalBlockStateVerified: true,
+        blockStateVerified: true, httpStatus: 200, cells: 1, problems: [], initialLoadHandoffVerified: true,
+        initialLoadReadiness: {status:'QUIET_BEFORE_INFORMATION',pendingRequests:0},
+        currentDocumentHttpProof:{schema:'BOOKING_CURRENT_DOCUMENT_HTTP_PROOF_V1',status:'BOUND_200',responseStatus:200},
+        previewRowPolicyDiagnostics:{source:'booking',sourcePropertyId:slug,checkin:date,checkout:stayEnd,
+            primaryAmountJpy:amount,classification:'directional',availabilityStatus:'available_price_basis',blockedOrLoginWarning:false,individualRowPolicyRejection:''} });
     reports.set(runId, report);
     return { rowId: raw.row_id, rowHash: raw.row_hash, mirrorRowHash: raw.row_hash, raw, quarantineReason: null };
 }
@@ -77,6 +84,33 @@ function fixtures(multipliers: readonly number[]) {
 }
 
 describe('Zao normalized regional listing curve', () => {
+    it('applies the same capture gate after projecting a bound original report', () => {
+        const rows=fixtures([1.1,1.1,1.1]);
+        const before=analyze(rows);
+        expect(before.days[0]!.status).toBe('SUPPORTED_CHANGE');
+        const project=(runId:string,source:Record<string,unknown>)=>{
+            const rawJson=JSON.stringify(source);
+            const receipt=captureListingRunReport({runId,rawJson,rawSha256:createHash('sha256').update(rawJson).digest('hex')});
+            reports.set(runId,readCapturedListingRunReport(receipt).report);
+        };
+        for(const [id,report] of reports)project(id,report);
+        expect(analyze(rows)).toEqual(before);
+        const id='auto_runner_market_refresh_rotating_20261101_120000';
+        const altered=JSON.parse(JSON.stringify(reports.get(id)));
+        altered.rate_cell_evidence.captures[0].previewRowPolicyDiagnostics.primaryAmountJpy++;
+        project(id,altered);
+        expect(analyze(rows).days[0]!.failures.BROAD_CAPTURE_INCOMPLETE).toBe(1);
+    });
+    it.each([{status:'NO_SELECTED_CAPTURE'}, {status:'INITIAL_LOAD_NOT_QUIESCENT_NO_INFORMATION'},
+        {initialLoadHandoffVerified:false}, {problems:['CAPTURE_UNVERIFIED']}, {cells:0},
+        {currentDocumentHttpProof:undefined}, {previewRowPolicyDiagnostics:undefined}])('never treats cleanup as capture: %j', fault=>{
+        const rows=fixtures([1.1,1.1,1.1]);
+        const report=reports.get('auto_runner_market_refresh_rotating_20261101_120000')!;
+        Object.assign((report.rate_cell_evidence as {captures:object[]}).captures[0]!,fault);
+        const day=analyze(rows).days[0]!;
+        expect(day.status).toBe('Y_ONLY');
+        expect(day.failures.BROAD_CAPTURE_INCOMPLETE).toBe(1);
+    });
     it('uses equal facility votes and admits a directional cross section with only two same-date matches', () => {
         const result = analyze(fixtures([1.1, 1.1, 1.1]));
         const day = result.days[0]!;

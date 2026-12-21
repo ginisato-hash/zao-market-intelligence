@@ -45,7 +45,7 @@ function classify(row: Row, asOf: number) {
   if (/tax_only|per_person|coupon|broken/iu.test(e.priceBasis)) return "basis_mismatch";
   if (!e.priceBasis || !e.taxBasis || !["A", "B"].includes(e.priceGrade) ||
       !["A", "B"].includes(row.basis_confidence)) return "basis_unverified";
-  if (e.direct && e.priceGrade === "A" && row.basis_confidence === "A" &&
+  if (e.direct && room === "confirmed_two_person_standard_room" && e.priceGrade === "A" && row.basis_confidence === "A" &&
       !/unknown|unavailable|not_available|directional|excluded|aggregate/iu.test(e.taxBasis + "|" + e.priceBasis + "|" + row.source_classification)) return "direct";
   return row.is_price_usable_for_dp_directional ? "directional" : "ineligible";
 }
@@ -106,6 +106,14 @@ export function unifiedPriceView(latest: readonly BiHistoryRow[], history: reado
   const guarded = latest.map(r => {
     const rows = attempts.get(key(r.canonical_property_name, r.checkin, r.source));
     const a = rows && latestAttempts(rows, asOf)[0];
+    // Do not let raw source labels outlive the evidence behind them. In
+    // particular, sold_out_or_unavailable is not affirmative sell-out proof.
+    if (!a || a.status === "unknown" || a.row.observed_at !== r.collected_at_jst ||
+        a.row.evidence?.checkout !== r.checkout || a.row.availability_status_raw !== r.availability_status ||
+        a.price !== r.normalized_total_price || r.is_price_excluded_from_dp || r.dp_exclusion_reason) {
+      return { ...r, availability_status: "excluded", is_price_usable_for_dp_directional: false,
+        is_price_excluded_from_dp: true, normalized_total_price: null };
+    }
     if (!a?.eligiblePriced || a.row.observed_at !== r.collected_at_jst ||
         a.row.evidence?.checkout !== r.checkout || a.price !== r.normalized_total_price ||
         a.row.availability_status_raw !== r.availability_status || !r.is_price_usable_for_dp_directional ||

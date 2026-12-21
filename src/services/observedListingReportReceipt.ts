@@ -11,6 +11,13 @@ const freeze=(x:any):any=>{if(x&&typeof x==='object'){Object.values(x).forEach(f
 function capture(c:any){
  if(!object(c))return c;
  const p=pick(c,['propertySlug','stayDate','attemptedNetwork','completedAt','pageFinalBlockStateVerified','informationFailureCode','pageFinalBlockReason','blockReason']);
+ // Retain the acquisition facts separately from the browser shutdown receipt.
+ Object.assign(p,pick(c,['httpStatus','status','blockStateVerified','initialLoadHandoffVerified','cells']));
+ if(Array.isArray(c.problems))p.problems=c.problems.length===0?[]:['INCOMPLETE'];
+ if(object(c.currentDocumentHttpProof))p.currentDocumentHttpProof=pick(c.currentDocumentHttpProof,['schema','status','responseStatus']);
+ if(object(c.initialLoadReadiness))p.initialLoadReadiness=pick(c.initialLoadReadiness,['status','pendingRequests']);
+ if(object(c.previewRowPolicyDiagnostics))p.previewRowPolicyDiagnostics=pick(c.previewRowPolicyDiagnostics,
+  ['source','checkin','checkout','sourcePropertyId','primaryAmountJpy','availabilityStatus','classification','blockedOrLoginWarning','individualRowPolicyRejection']);
  if(Object.hasOwn(c,'informationDiagnostics')){
   const d=c.informationDiagnostics;
   p.informationDiagnostics=object(d)?pick(d,['schema','lifecycle','failure','overflow']):d;

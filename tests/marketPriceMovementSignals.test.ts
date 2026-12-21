@@ -151,12 +151,13 @@ describe("MARKET-PRICE-MOVEMENT01 - comparison scope", () => {
     expect(movements.every((m) => m.movement_type === "unknown")).toBe(true); // single obs per checkin
   });
 
-  it("probable rows are weighted lower than confirmed rows", () => {
+  it("probable rows retain a displayed direction but cannot vote in pressure", () => {
     const probable = one([row({ observed_at: "2026-06-10T10:00:00+09:00", normalized_total_price: 20000 }), row({ observed_at: "2026-06-11T10:00:00+09:00", normalized_total_price: 24000 })]);
     const confirmed = one([row({ observed_at: "2026-06-10T10:00:00+09:00", normalized_total_price: 20000, basis_note: CONFIRMED }), row({ observed_at: "2026-06-11T10:00:00+09:00", normalized_total_price: 24000, basis_note: CONFIRMED })]);
     expect(confirmed.row_weight).toBe(1);
-    expect(probable.row_weight).toBeLessThan(confirmed.row_weight);
-    expect(probable.row_weight).toBeCloseTo(0.36, 5);
+    expect(probable.movement_type).toBe("price_up_available");
+    expect(probable.row_weight).toBe(0);
+    expect(probable.movement_score).toBe(0);
   });
 
   it("an implausible Booking price (¥100, DOM-extraction defect) is not comparable, not a fake price_down", () => {

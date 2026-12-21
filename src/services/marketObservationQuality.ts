@@ -61,14 +61,34 @@ export function computeMarketCompressionRawFeatures(input: {
   const rows = input.rows.filter((r) => r.stayDate === input.stayDate);
   const byProperty = new Set(rows.map((r) => r.propertyId));
   const available = rows.filter((r) => r.availabilityStatus === "AVAILABLE");
-  const soldOut = rows.filter((r) => r.availabilityStatus === "SOLD_OUT");
+  // A room card or a missing product cannot establish property-wide closure.
+  // Do not carry a historical sell-out across a later (even failed) attempt.
+  const newestByProperty = new Map<string,number>();
+  for(const r of rows) newestByProperty.set(r.propertyId,Math.max(newestByProperty.get(r.propertyId)??-Infinity,Date.parse(r.observedAtJst)));
+  const asOf = Date.parse(input.nowIso);
+  const fresh = (r: MarketObservationRow) => {
+    const age=asOf-Date.parse(r.observedAtJst);
+    return age>=0 && age<=48*3_600_000;
+  };
+  const latest = rows.filter(r=>Date.parse(r.observedAtJst)===newestByProperty.get(r.propertyId));
+  const unresolved = new Set(latest.filter(r=>r.availabilityStatus!=="SOLD_OUT"||r.inventoryScope!=="PROPERTY"||
+    r.sourceQuality!=="HIGH"||r.observedPrice!==null||!fresh(r)).map(r=>r.propertyId));
+  const soldOut = latest.filter(r=>!unresolved.has(r.propertyId));
   const failed = rows.filter((r) => r.availabilityStatus === "COLLECTION_FAILED" || r.availabilityStatus === "PARSE_FAILED");
   const numericInventory = rows.filter(
-    (r) => r.inventoryCount !== null && r.inventoryCountSemantics !== "BINARY_AVAILABILITY" && r.inventoryCountSemantics !== "UNKNOWN"
+    (r) => fresh(r) && r.availabilityStatus==="AVAILABLE" && r.inventoryScope!=="UNKNOWN" &&
+      (r.inventoryScope!=="PRODUCT" || (!!r.roomProductKey && !!r.ratePlanKey)) &&
+      (r.inventoryScope!=="ROOM_TYPE" || !!r.roomProductKey) &&
+      r.inventoryCount !== null && r.inventoryCountSemantics !== "BINARY_AVAILABILITY" && r.inventoryCountSemantics !== "UNKNOWN"
   );
   const binaryOnly = rows.filter((r) => r.inventoryCountSemantics === "BINARY_AVAILABILITY");
 
-  const pairs = buildAdjacentTransitionPairs(rows);
+  // Establish adjacency before filtering, so a failed attempt cannot be bridged.
+  const pairs = buildAdjacentTransitionPairs(rows).filter(({previous:a,current:b}) =>
+    fresh(a) && fresh(b) && Date.parse(a.observedAtJst)<Date.parse(b.observedAtJst) &&
+    [a,b].every(r=>r.roomProductKey && r.sourceQuality!=="LOW" &&
+      (r.inventoryScope!=="PRODUCT"||r.ratePlanKey) &&
+      (r.availabilityStatus==="AVAILABLE" || (r.availabilityStatus==="SOLD_OUT" && r.inventoryScope!=="UNKNOWN"))));
   const numericTransitions = pairs.map(generateNumericInventoryTransition).filter((t) => t !== null);
   const binaryTransitions = pairs.map(generateBinaryTransition).filter((t) => t !== null);
   const priceTransitions = pairs.map(generatePriceTransition).filter((t) => t !== null);
@@ -80,12 +100,7 @@ export function computeMarketCompressionRawFeatures(input: {
   const priceUps = priceTransitions.filter((t) => t!.type === "PRICE_UP");
   const priceDowns = priceTransitions.filter((t) => t!.type === "PRICE_DOWN");
 
-  const byKey = new Map<string, number>();
-  for (const row of rows) {
-    const key = comparisonKeyOf(row);
-    byKey.set(key, (byKey.get(key) ?? 0) + 1);
-  }
-  const repeatedPairCount = [...byKey.values()].filter((count) => count >= 2).length;
+  const repeatedPairCount = new Set(pairs.map(p=>comparisonKeyOf(p.current))).size;
 
   const newest = rows.reduce<string | null>((acc, r) => (acc === null || r.observedAtJst > acc ? r.observedAtJst : acc), null);
   const newestObservationAgeMinutes =
