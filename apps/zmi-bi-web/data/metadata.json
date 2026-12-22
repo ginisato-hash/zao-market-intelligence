@@ -1,12 +1,12 @@
 {
-  "generated_at_jst": "2026-12-22T19:10:05+09:00",
-  "latest_collected_at_jst": "2026-12-22T18:00:06+09:00",
-  "history_rows_total": 100981,
-  "latest_observation_rows": 12482,
-  "unified_rows": 6728,
-  "unified_rows_before_retention": 10058,
+  "generated_at_jst": "2026-12-22T21:10:06+09:00",
+  "latest_collected_at_jst": "2026-12-22T20:00:05+09:00",
+  "history_rows_total": 101010,
+  "latest_observation_rows": 12488,
+  "unified_rows": 6734,
+  "unified_rows_before_retention": 10064,
   "distinct_properties": 28,
-  "distinct_checkins": 369,
+  "distinct_checkins": 370,
   "sources_included": [
     "booking",
     "jalan",
@@ -59,24 +59,24 @@
   "dropped_past_period_keys_count": 11,
   "dropped_past_rows_count": 3330,
   "availability_breakdown": {
-    "total": 6728,
-    "available": 2485,
-    "sold_out": 266,
+    "total": 6734,
+    "available": 2487,
+    "sold_out": 265,
     "not_found": 0,
-    "excluded": 3977,
-    "ota_unavailable_rate": 0.0967,
-    "data_missing_rate": 0.5911,
-    "data_reliability_rate": 0.4089
+    "excluded": 3982,
+    "ota_unavailable_rate": 0.0963,
+    "data_missing_rate": 0.5913,
+    "data_reliability_rate": 0.4087
   },
   "availability_rate_policy": "ota_unavailable_rate=sold_out/(available+sold_out); data_missing_rate=(not_found+failed+excluded)/total; not_found/failed/excluded never counted as sold_out",
-  "price_movement_rows": 11609,
+  "price_movement_rows": 11615,
   "dp_pressure_rows": 289,
-  "price_movement_own_property_rows": 11996,
-  "price_movement_latest_collected_at_jst": "2026-12-22T18:00:06+09:00",
-  "dp_pressure_latest_collected_at_jst": "2026-12-22T18:00:06+09:00",
+  "price_movement_own_property_rows": 11998,
+  "price_movement_latest_collected_at_jst": "2026-12-22T20:00:05+09:00",
+  "dp_pressure_latest_collected_at_jst": "2026-12-22T20:00:05+09:00",
   "price_movement_policy": "inventory/DP pressure proxy; latest-vs-previous comparable observations within one source; own properties excluded; room-only two-person standard high/medium confidence only",
-  "own_miuraya_price": 131856,
-  "own_kiraku_price": 81013,
+  "own_miuraya_price": 98264,
+  "own_kiraku_price": 67016,
   "own_property_price_status": [
     {
       "property": "miuraya",
@@ -121,8 +121,8 @@
       "status": "warning"
     }
   ],
-  "competitor_vs_own_price_gap": -58914,
-  "priority_competitor_vs_own_price_gap": -58914,
+  "competitor_vs_own_price_gap": -37100,
+  "priority_competitor_vs_own_price_gap": -37100,
   "priority_competitor_price_changes_count": 391,
-  "own_property_price_changes_count": 210
+  "own_property_price_changes_count": 212
 }
