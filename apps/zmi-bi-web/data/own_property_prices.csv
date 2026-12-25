@@ -493,7 +493,7 @@ date,checkin,property_key,property_name,source,own_price_min,own_price_median,ow
 2026-10-30,2027-01-28,miuraya,三浦屋,booking,16508,16508,16508,excluded_single_room,assumed_room_only,low,warning,2026-10-30T00:00:02+09:00
 2026-12-19,2027-01-29,kiraku,ホテル喜らく,booking,46980,49358,71896,excluded_single_room,assumed_room_only,low,warning,2026-12-19T10:00:06+09:00
 2026-12-15,2027-01-29,miuraya,三浦屋,booking,18216,18216,18216,excluded_single_room,assumed_room_only,low,warning,2026-12-15T13:35:06+09:00
-2026-12-13,2027-01-30,kiraku,ホテル喜らく,booking,42120,58291,135266,excluded_single_room,assumed_room_only,low,warning,2026-12-13T12:00:05+09:00
+2026-12-25,2027-01-30,kiraku,ホテル喜らく,booking,42120,58291,135266,confirmed_two_person_standard_room,assumed_room_only,high,warning,2026-12-25T16:00:06+09:00
 2026-10-13,2027-01-30,miuraya,三浦屋,jalan,46805,46805,46805,confirmed_two_person_standard_room,confirmed_room_only,high,warning,2026-10-13T04:00:01+09:00
 2026-12-22,2027-01-30,miuraya,三浦屋,booking,40210,40210,40210,confirmed_two_person_standard_room,assumed_room_only,high,warning,2026-12-22T10:00:06+09:00
 2026-12-18,2027-01-31,kiraku,ホテル喜らく,booking,42525,44676,104162,excluded_single_room,assumed_room_only,low,warning,2026-12-18T04:00:06+09:00
