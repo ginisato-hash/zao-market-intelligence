@@ -1,10 +1,10 @@
 {
-  "generated_at_jst": "2026-12-25T11:10:06+09:00",
-  "latest_collected_at_jst": "2026-12-25T10:00:06+09:00",
-  "history_rows_total": 102315,
-  "latest_observation_rows": 12708,
-  "unified_rows": 6954,
-  "unified_rows_before_retention": 10284,
+  "generated_at_jst": "2026-12-25T13:39:06+09:00",
+  "latest_collected_at_jst": "2026-12-25T13:35:06+09:00",
+  "history_rows_total": 102370,
+  "latest_observation_rows": 12715,
+  "unified_rows": 6961,
+  "unified_rows_before_retention": 10291,
   "distinct_properties": 28,
   "distinct_checkins": 383,
   "sources_included": [
@@ -60,23 +60,23 @@
   "dropped_past_period_keys_count": 11,
   "dropped_past_rows_count": 3330,
   "availability_breakdown": {
-    "total": 6954,
-    "available": 2460,
+    "total": 6961,
+    "available": 2457,
     "sold_out": 264,
     "not_found": 0,
-    "excluded": 4230,
-    "ota_unavailable_rate": 0.0969,
-    "data_missing_rate": 0.6083,
-    "data_reliability_rate": 0.3917
+    "excluded": 4240,
+    "ota_unavailable_rate": 0.097,
+    "data_missing_rate": 0.6091,
+    "data_reliability_rate": 0.3909
   },
   "availability_rate_policy": "ota_unavailable_rate=sold_out/(available+sold_out); data_missing_rate=(not_found+failed+excluded)/total; not_found/failed/excluded never counted as sold_out",
-  "price_movement_rows": 11832,
+  "price_movement_rows": 11839,
   "dp_pressure_rows": 289,
-  "price_movement_own_property_rows": 12062,
-  "price_movement_latest_collected_at_jst": "2026-12-25T10:00:06+09:00",
-  "dp_pressure_latest_collected_at_jst": "2026-12-25T10:00:06+09:00",
+  "price_movement_own_property_rows": 12071,
+  "price_movement_latest_collected_at_jst": "2026-12-25T13:35:06+09:00",
+  "dp_pressure_latest_collected_at_jst": "2026-12-25T13:35:06+09:00",
   "price_movement_policy": "inventory/DP pressure proxy; latest-vs-previous comparable observations within one source; own properties excluded; room-only two-person standard high/medium confidence only",
-  "own_miuraya_price": 26082,
+  "own_miuraya_price": 47817,
   "own_kiraku_price": 44453,
   "own_property_price_status": [
     {
@@ -122,8 +122,8 @@
       "status": "warning"
     }
   ],
-  "competitor_vs_own_price_gap": -12101,
-  "priority_competitor_vs_own_price_gap": -12101,
-  "priority_competitor_price_changes_count": 392,
-  "own_property_price_changes_count": 214
+  "competitor_vs_own_price_gap": -6535,
+  "priority_competitor_vs_own_price_gap": -6535,
+  "priority_competitor_price_changes_count": 391,
+  "own_property_price_changes_count": 216
 }
