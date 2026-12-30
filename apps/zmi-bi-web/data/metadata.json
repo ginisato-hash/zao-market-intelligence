@@ -1,5 +1,5 @@
 {
-  "generated_at_jst": "2026-12-30T23:10:05+09:00",
+  "generated_at_jst": "2026-12-31T01:10:05+09:00",
   "latest_collected_at_jst": "2026-12-30T13:35:05+09:00",
   "history_rows_total": 103848,
   "latest_observation_rows": 12939,
@@ -62,24 +62,61 @@
   "dropped_past_period_keys_count": 11,
   "dropped_past_rows_count": 3330,
   "availability_breakdown": {
-    "total": 7184,
-    "available": 2482,
-    "sold_out": 267,
+    "total": 2193,
+    "available": 10,
+    "sold_out": 0,
     "not_found": 0,
-    "excluded": 4435,
-    "ota_unavailable_rate": 0.0971,
-    "data_missing_rate": 0.6173,
-    "data_reliability_rate": 0.3827
+    "excluded": 2183,
+    "ota_unavailable_rate": 0,
+    "data_missing_rate": 0.9954,
+    "data_reliability_rate": 0.0046
   },
-  "availability_rate_policy": "ota_unavailable_rate=sold_out/(available+sold_out); data_missing_rate=(not_found+failed+excluded)/total; not_found/failed/excluded never counted as sold_out",
+  "monitoring_only_rows": 4991,
+  "availability_rate_policy": "D+1..90 JST only; ota_unavailable_rate=sold_out/(available+sold_out); data_missing_rate=(not_found+failed+excluded)/total; not_found/failed/excluded never counted as sold_out",
+  "retained_availability_breakdown": {
+    "total": 7184,
+    "available": 10,
+    "sold_out": 0,
+    "not_found": 0,
+    "excluded": 7174,
+    "ota_unavailable_rate": 0,
+    "data_missing_rate": 0.9986,
+    "data_reliability_rate": 0.0014
+  },
+  "display_price_quality": {
+    "csv_sha256": "f52041d7fbd9395e1b4e9228ca0d019b0c031f2d110fe21903937fa00dc8782c",
+    "as_of": "2026-12-31T01:10:05+09:00",
+    "policy": "D+1..90 JST; both observations within 48h of export; latest attempt wins; directional display only; direct A/A pressure and gap only",
+    "sample_unit": "property_stay_date",
+    "scope_rows": 2193,
+    "priced_rows": 10,
+    "high": 0,
+    "directional_or_probable": 10
+  },
   "price_movement_rows": 12060,
-  "dp_pressure_rows": 289,
+  "dp_pressure_rows": 0,
   "price_movement_own_property_rows": 12159,
-  "price_movement_latest_collected_at_jst": "2026-12-30T13:35:05+09:00",
-  "dp_pressure_latest_collected_at_jst": "2026-12-30T13:35:05+09:00",
-  "price_movement_policy": "inventory/DP pressure proxy; latest-vs-previous comparable observations within one source; own properties excluded; room-only two-person standard high/medium confidence only",
-  "own_miuraya_price": 86353,
-  "own_kiraku_price": 63824,
+  "price_movement_latest_collected_at_jst": "",
+  "dp_pressure_latest_collected_at_jst": "",
+  "price_movement_policy": "D+1..90 JST; both observations within 48h of export; latest attempt wins; directional display only; direct A/A pressure and gap only",
+  "own_miuraya_price": null,
+  "own_kiraku_price": null,
+  "competitor_vs_own_price_gap": null,
+  "priority_competitor_vs_own_price_gap": null,
+  "price_comparison": {
+    "status": "not_comparable",
+    "reason": "no_matched_fresh_direct_cohort",
+    "policy": "D+1..90 JST; both observations within 48h of export; latest attempt wins; directional display only; direct A/A pressure and gap only",
+    "checkin": null,
+    "source": null,
+    "key": null,
+    "matched_cohorts": 0,
+    "own_count": 0,
+    "competitor_count": 0,
+    "competitor_universe": 3,
+    "competitor_median": null,
+    "observations": []
+  },
   "own_property_price_status": [
     {
       "property": "miuraya",
@@ -94,7 +131,7 @@
     {
       "property": "miuraya",
       "coverage_30d": 1,
-      "coverage_90d": 0.9778,
+      "coverage_90d": 0.9667,
       "status": "warning"
     },
     {
@@ -124,8 +161,6 @@
       "status": "warning"
     }
   ],
-  "competitor_vs_own_price_gap": -17668,
-  "priority_competitor_vs_own_price_gap": -17668,
-  "priority_competitor_price_changes_count": 382,
-  "own_property_price_changes_count": 211
+  "priority_competitor_price_changes_count": 0,
+  "own_property_price_changes_count": 0
 }
