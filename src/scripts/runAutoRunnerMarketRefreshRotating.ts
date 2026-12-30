@@ -17,7 +17,7 @@ import {createHash} from 'node:crypto';
 import {observeCollectorSource,bindCollectorProducerEvidence} from '../services/collectorProducerEvidence';
 import {selectFixedTwoPersonSignals} from '../services/bookingFixedProductSelection';
 import type {MarketPanel} from '../services/marketTwoPersonCurve';
-import {captureBookingRateCells,deriveBookingRateCell} from '../services/bookingRateCellEvidence';
+import {captureBookingRateCells,deriveBookingRateCell,directionalBookingReceipt} from '../services/bookingRateCellEvidence';
 import {observeBookingInitialLoad} from '../services/bookingInitialLoadBarrier';
 import { readComparisonBaseline } from '../services/bookingComparisonBaseline';
 import {observeBookingCurrentDocument} from '../services/bookingCurrentDocument';
@@ -264,6 +264,9 @@ async function collectBookingLive(targets: readonly RotatingTarget[], debugPath:
         // the information guard, which must remain strict through page close.
         phase='SCREENSHOT';
         await page.screenshot({ path: screenshotPath, fullPage: true }).catch(() => undefined);
+        if(documentProof&&initialLoad&&pageGuard?.stateVerified&&!pageGuard.hardStop&&!pageGuard.reason&&performance.now()<bodyDeadline-2000){
+          await initialLoad.settleBeforeSample?.(bodyDeadline);
+        }
         phase='CAPTURE_GATE';
         if(documentProof)await fence();
         entryBlock=rateCellSink!==undefined&&documentProof?uiBlock??classifyBlock(200,`${pageTitle}\n${bodyText}`):'NOT_EVALUATED';
@@ -331,7 +334,10 @@ async function collectBookingLive(targets: readonly RotatingTarget[], debugPath:
       const domRow: BookingRenderedDomRow = buildBookingRenderedDomRow({ target, checkin: t.checkin, checkout, probeUrl, signals, debugArtifactPath: artifactDir });
       const previewRow=toPreviewRow(domRow, { screenshotPath, debugPath: artifactDir, collectedAtJst });
       rows.push(previewRow);
-      if(rateCellRecord)rateCellRecord['previewRowPolicyDiagnostics']=buildBookingPreviewRowPolicyDiagnostics(previewRow);
+      if(rateCellRecord){
+        rateCellRecord['previewRowPolicyDiagnostics']=buildBookingPreviewRowPolicyDiagnostics(previewRow);
+        if(fixedCapture)rateCellRecord['directionalRow']=directionalBookingReceipt(fixedCapture,previewRow.primary_price_numeric,previewRow.primary_room_name,previewRow.primary_room_card_text);
+      }
       writeFileSync(join(artifactDir, "probe_url_sanitized.txt"), sanitizeBookingUrl(probeUrl), "utf8");
       // Evidence sidecar (ZMI_EVIDENCE_SIDECAR_ENABLED=1 only): keep what this extractor already parsed -- no new request.
       if (evidenceSink !== undefined) captureBookingEvidence(evidenceSink, artifactDir, { slug: t.property_slug, checkin: t.checkin, checkout, collectedAtJst, probeUrl, signals });

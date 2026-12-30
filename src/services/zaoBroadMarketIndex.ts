@@ -26,7 +26,12 @@ export function completeBroadObservation(r: Record<string,string>, reports: Inpu
     const rows = captures.filter(c => c?.propertySlug === slug && c.stayDate === r.checkin && c.attemptedNetwork === true);
     if (rows.length !== 1) return false;
     const c = rows[0], p = c.previewRowPolicyDiagnostics, doc = c.currentDocumentHttpProof;
-    return c.status === undefined && c.blockStateVerified === true && c.httpStatus === 200 &&
+    const match=c.directionalRow;
+    const hash=(v:unknown)=>typeof v==='string'&&/^[0-9a-f]{64}$/u.test(v);
+    return match?.schema==='BOOKING_DIRECTIONAL_ROW_V1'&&match.directPriceEligible===false&&
+        hash(c.rawSha256)&&hash(match.rowSha256)&&hash(c.captureSha256)&&match.captureSha256===c.captureSha256&&
+        match.propertySlug===slug&&match.checkin===r.checkin&&match.checkout===r.checkout&&
+        match.primaryAmountJpy===Number(r.source_primary_price)&&c.status === undefined && c.blockStateVerified === true && c.httpStatus === 200 &&
         doc?.schema === 'BOOKING_CURRENT_DOCUMENT_HTTP_PROOF_V1' && doc.status === 'BOUND_200' && doc.responseStatus === 200 &&
         c.initialLoadReadiness?.status === 'QUIET_BEFORE_INFORMATION' && c.initialLoadReadiness.pendingRequests === 0 &&
         c.initialLoadHandoffVerified === true && Number.isSafeInteger(c.cells) && c.cells > 0 && c.cells <= 3 &&
@@ -155,6 +160,11 @@ export function analyzeZaoBroadMarketIndex(input: Input) {
         const inWindow = cutoff === at ? current.at > referenceAt : covered(current.at, referenceAt);
         const complete = completeBroadObservation(current.x.raw, input.reports);
         if (!diagnostic.currentUsable || !diagnostic.normalTerminalVerified || current.amount === null || !inWindow || !complete) {
+            if(cutoff!==at&&(!inWindow||!complete||!diagnostic.normalTerminalVerified)){
+                const code=!inWindow?'REFERENCE_ATTEMPT_UNVERIFIED':'REFERENCE_CAPTURE_INCOMPLETE';
+                const counts=dayFailures(group.date);
+                counts[code]=(counts[code]??0)+1;
+            }
             if (cutoff === at) {
                 const code = !inWindow ? 'CURRENT_NOT_NEWER_THAN_REFERENCE' :
                     !complete ? 'BROAD_CAPTURE_INCOMPLETE' : diagnostic.firstExclusion ?? 'NORMAL_TERMINAL_UNVERIFIED';

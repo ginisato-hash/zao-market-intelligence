@@ -1,6 +1,6 @@
 import {bookingPolicyObservationKey} from './bookingPaymentTerms';
 import {readBookingGuardedCalendarStay,parseBookingSelectedCalendarEvidence,type BookingSelectedCalendarEvidence} from './bookingGuardedCalendarStay';
-import {captureBookingProductFacts,usesFreshAnonymousBookingContext,rankBookingDiscoveryRows,readBookingMaterialRow,readBookingHeaderSnapshot,readBookingPassiveStay,type BookingProductFacts} from './bookingProductObservability';
+import {readBookingProductFacts,captureBookingProductFacts,usesFreshAnonymousBookingContext,rankBookingDiscoveryRows,readBookingMaterialRow,readBookingHeaderSnapshot,readBookingPassiveStay,type BookingProductFacts} from './bookingProductObservability';
 import {BOOKING_ADOPTION_V2,BOOKING_ADOPTION_V2_DIGEST,bookingOpaqueRateId,bookingSelectedQuotePartyConflict,bookingTaxInclusiveLabelV2,bookingServedTuple,bookingQuoteHasNightConflict,bookingVisiblePartyV2,readBookingCompositeStay,validateBookingStayBindingV2,type BookingStayBindingV2} from './bookingProductObservability';
 // Bounded, selected-product evidence from the public page already loaded by the collector.
 // No booking selection/submission, price API, credentials or whole-page text export.
@@ -77,6 +77,32 @@ export function deriveBookingRateCell(cap:BookingRateCellCapture,cell:BookingRat
     // Commercial comparison policy and independent ownership are separate accepted inputs, never inferred here.
     marketPriceEligible:false as const};
 }
+// A directional listing is not a tax-inclusive or fixed-product quote. Unknown
+// terms stay unknown. Exact stay, public price, selected row and quantity do not.
+export function directionalBookingReceipt(cap:BookingRateCellCapture,amount:number|null,room:string|undefined,card?:string){
+  if(cap.parserVersion!=='booking-rate-cell-v5'||!amount||!Number.isSafeInteger(amount)||amount<1||
+    cap.problems.length||cap.blockReason!==null||!cap.blockStateVerified||!cap.cells.length||cap.cells.length>3)return null;
+  const normalize=(s:string)=>s.normalize('NFKC').replace(/\s+/gu,' ').trim();
+  const matches=cap.cells.filter(cell=>{
+    const d=deriveBookingRateCell(cap,cell);
+    return d.currentDisplayedJpy===amount;
+  });
+  if(matches.length!==1)return null;
+  const cell=matches[0]!,derived=deriveBookingRateCell(cap,cell);
+  const facts=readBookingProductFacts(cap,cell,derived);
+  const label=normalize(cell.roomName),window=normalize(card??'');
+  const sameRoom=!!room?.trim()&&!!label&&(normalize(room)===label||
+    (label.includes(normalize(room))&&window.split(label).length===2&&cap.cells.every(c=>
+      c.roomName===cell.roomName||!window.includes(normalize(c.roomName)))));
+  const terms=normalize([cell.priceText,cell.conditionsText,cell.policyText??''].join(' '));
+  if(derived.reasons.some(r=>!['MEAL_UNKNOWN','CANCELLATION_UNKNOWN','TAX_BASIS_UNKNOWN'].includes(r))||
+     !facts.publicPriceProved||facts.maximumAdults===1||!cell.priceText.trim()||!cell.priceRoleText?.trim()||
+     !sameRoom||/(?:朝食|夕食|食事|二食|2食).{0,5}(?:付|込|含まれていま[すし])|(?:breakfast|dinner|meal[s]?) (?:is |are )?included|half.board|full.board/iu.test(terms)||
+     /Genius|会員限定|ログイン(?:が必要|して)|member.only|sign.in.to|クーポン|coupon|per person|1名あたり|一人あたり/iu.test(terms))return null;
+  return {schema:'BOOKING_DIRECTIONAL_ROW_V1' as const,captureSha256:cap.captureSha256,propertySlug:cap.propertySlug,
+    checkin:cap.request.checkin,checkout:cap.request.checkout,primaryAmountJpy:amount,
+    rowSha256:createHash('sha256').update(canonicalJson(cell)).digest('hex'),directPriceEligible:false as const};
+}
 /** Only an explicit selected-row label and a per-person/per-night amount establish local-tax treatment. */
 export function deriveLocalTaxDetail(rows:BookingRateCell['taxDetails']){
   const scope={localTaxKind:'ONSEN_TAX' as const,taxScope:'SELECTED_ROW_DECLARED_ITEMS_ONLY' as const};
@@ -129,7 +155,7 @@ export async function captureBookingRateCells(page:Page,input:{propertySlug:stri
       if(calendar){passive=calendar;selectedCalendarEvidence=calendar.evidence;}
     }
     if(!v2&&!passive)problems.push(...passiveDenials);
-    if(!v2&&(!passive||passive.stay.checkin!==input.checkin||passive.stay.checkout!==input.checkout)){problems.push('PASSIVE_STAY_HEADER_UNPROVEN_NO_INTERACTION');throw Error('PASSIVE_STAY_HEADER_UNPROVEN');}
+    if((!v2&&!passive)||(passive&&(passive.stay.checkin!==input.checkin||passive.stay.checkout!==input.checkout))){problems.push('PASSIVE_STAY_HEADER_UNPROVEN_NO_INTERACTION');throw Error('PASSIVE_STAY_HEADER_UNPROVEN');}
     if(passive){passiveHeader=passive.header;displayedCheckin=passive.stay.checkin;displayedCheckout=passive.stay.checkout;displayedParty=passive.party;}
     await requireClear();
     if(canonicalJson(await readBookingHeaderSnapshot(page))!==canonicalJson(passiveHeader))throw Error('PASSIVE_STAY_CHANGED_BEFORE_INFORMATION');

@@ -3,6 +3,8 @@ import Database from 'better-sqlite3';
 import {mkdtempSync,realpathSync,mkdirSync,writeFileSync,readFileSync,rmSync,existsSync} from 'node:fs';
 import {join} from 'node:path';import {tmpdir} from 'node:os';import {createHash} from 'node:crypto';
 import {buildRowHash} from '../src/services/localHistorySchemaDesign';
+import {BOOKING_ADOPTION_V2,BOOKING_ADOPTION_V2_DIGEST} from '../src/services/bookingProductObservability';
+import {directionalBookingReceipt,sealBookingRateCellCapture} from '../src/services/bookingRateCellEvidence';
 import {digest} from '../src/services/marketRowPriceQuality';
 import {captureObservedListingCanonicalInput} from '../src/services/observedListingCanonicalInput';
 import {bindCollectorProducerEvidence} from '../src/services/collectorProducerEvidence';
@@ -52,7 +54,7 @@ it('a normal unrelated writer immediately after lock release does not strand the
 
 function guardReport(f:ReturnType<typeof fixture>,id:string,at:string,guard:Record<string,unknown>,decision='rotating_market_refresh_success'){
  const slot=new Date(at).toISOString().slice(0,19).replace(/[-:]/gu,'').replace('T','_'),runId='auto_runner_market_refresh_rotating_'+slot,db=new Database(f.dbPath),saved=db.prepare('SELECT row_id,raw_json FROM market_signal_history WHERE collected_at_jst=?').all(at) as {row_id:string;raw_json:string}[];
- const target=saved.find(x=>JSON.parse(x.raw_json).source_slug_or_code===id)!,r=JSON.parse(target.raw_json);r.debug_artifact_path=f.root+'/.data/debug/auto-runner-market-refresh-rotating/'+slot+'/booking/'+id+'_'+date;db.prepare('UPDATE market_signal_history SET raw_json=? WHERE row_id=?').run(JSON.stringify(r),target.row_id);db.close();
+ const target=saved.find(x=>JSON.parse(x.raw_json).source_slug_or_code===id)!,r=JSON.parse(target.raw_json);r.dp_exclusion_reason??='';r.debug_artifact_path=f.root+'/.data/debug/auto-runner-market-refresh-rotating/'+slot+'/booking/'+id+'_'+date;db.prepare('UPDATE market_signal_history SET raw_json=? WHERE row_id=?').run(JSON.stringify(r),target.row_id);db.close();
  const reports=join(f.root,'.data/reports/automation');mkdirSync(reports,{recursive:true});const end=new Date(Date.parse(at)+2000).toISOString();writeFileSync(join(reports,runId+'.json'),JSON.stringify({run_id:runId,dry_run:false,decision,generated_at_jst:at,rate_cell_evidence:{captures:[{propertySlug:id,stayDate:date,attemptedNetwork:true,completedAt:end,pageFinalBlockStateVerified:true,informationFailureCode:null,...guard}]}}));
  const attempts=join(f.root,'.data/run-state/pricing-quote-attempts');mkdirSync(attempts,{recursive:true});const attemptAt=new Date(Date.parse(at)+1000).toISOString();writeFileSync(join(attempts,new Date(Date.parse(attemptAt)+9*3600000).toISOString().slice(0,10)+'.jsonl'),JSON.stringify({kind:'QUOTE_REQUEST_RESERVED_V1',source:'booking',propertySlug:id,stayDate:date,attemptAt})+'\n');return r.row_id as string;
 }
@@ -64,13 +66,33 @@ it('partial runs retain individually verified previous quotes without admitting 
 
 it('planner feedback uses the real canonical projection and terminal watermark without publishing or rewriting observation time',()=>{
  const {f,env,sha}=publisherFixture(),originalAt='2026-10-30T04:00:00Z';
- guardReport(f,'p0',originalAt,{});
+ const blockId='123_456_2_0_0',policyControlId='policyModal_'+blockId;
+ const cap=sealBookingRateCellCapture({schema:'ZMI_BOOKING_RATE_CELLS_V1',parserVersion:'booking-rate-cell-v5',propertySlug:'p0',
+  observedAt:originalAt,adoptionPolicy:{version:BOOKING_ADOPTION_V2,digest:BOOKING_ADOPTION_V2_DIGEST},
+  request:{checkin:date,checkout:'2027-01-07',adults:2,children:0,rooms:1,currency:'JPY'},requestUrlMatches:true,
+  displayedCheckin:date,displayedCheckout:'2027-01-07',displayedParty:'大人2名 · 子供0名 · 1部屋',problems:[],blockReason:null,blockStateVerified:true,
+  cells:[{blockId,roomName:'ツインルーム',roomText:'ツインルーム',occupancyText:'大人2名',priceText:'￥10,000',priceRoleText:'￥10,000',
+   conditionsText:'返金不可',oneRoomOptionEnabled:true,oneRoomOptionText:'1 (￥10,000)',rowProblems:[],policyControlId,
+   policyContainerId:policyControlId,policyText:'返金不可',productFacts:{schema:'BOOKING_SELECTED_PRODUCT_FACTS_V2',blockId,roomCapacity:null,
+    taxTotal:null,anonymousPublicContext:{freshUnauthenticatedContext:true,signedOutControlVisible:false,selectedRowPublicChecked:true}}}]});
+ const folder=join(f.root,'.data/debug/auto-runner-market-refresh-rotating/20261030_040000/booking/p0_'+date);
+ mkdirSync(folder,{recursive:true});const bytes=JSON.stringify(cap),file=join(folder,'selected_rate_cells_v1.json');writeFileSync(file,bytes);
+ guardReport(f,'p0',originalAt,{httpStatus:200,blockStateVerified:true,cells:1,problems:[],initialLoadHandoffVerified:true,
+   initialLoadReadiness:{status:'QUIET_BEFORE_INFORMATION',pendingRequests:0},
+   currentDocumentHttpProof:{schema:'BOOKING_CURRENT_DOCUMENT_HTTP_PROOF_V1',status:'BOUND_200',responseStatus:200},
+   rawSha256:createHash('sha256').update(bytes).digest('hex'),captureSha256:cap.captureSha256,
+   directionalRow:directionalBookingReceipt(cap,10000,'ツインルーム'),
+   previewRowPolicyDiagnostics:{source:'booking',sourcePropertyId:'p0',checkin:date,checkout:'2027-01-07',
+    primaryAmountJpy:10000,classification:'directional',availabilityStatus:'available_price_basis',blockedOrLoginWarning:false,individualRowPolicyRejection:''}});
  const db=new Database(f.dbPath);db.prepare('DELETE FROM market_signal_history WHERE collected_at_jst=? AND json_extract(raw_json,\'$.source_slug_or_code\')=?').run('2026-10-29T04:00:00Z','p0');db.close();
  const before=readFileSync(f.dbPath),cwd=vi.spyOn(process,'cwd').mockReturnValue(f.root);
  try{
   const x=readObservedListingPlannerFeedback(env,{now:asOf,request:f.request});
   expect(x.diagnostics.status).toBe('CANONICAL_OBSERVATIONS_BOUND');expect(x.minProperties).toBe(3);
   const p=x.states.find(s=>s.propertySlug==='p0')!;expect(p.lastUsableAt).toBe(originalAt);expect(p.usableBasisVersion).toBe('OBSERVED_LISTING_RELATIVE_V1');expect(p.comparisonRequired).toBe(true);
+  writeFileSync(file,bytes+' ');
+  expect(readObservedListingPlannerFeedback(env,{now:asOf,request:f.request}).states.find(s=>s.propertySlug==='p0')!.lastUsableAt).toBeNull();
+  writeFileSync(file,bytes);
   expect(x.states.filter(s=>s.lastUsableAt!==null)).toHaveLength(1); // Bare fixture rows lack a normal terminal.
   expect(readFileSync(f.dbPath).equals(before)).toBe(true);expect(existsSync(join(f.root,'.data/market-listing',sha,'current.json'))).toBe(false);
   const attempts=join(f.root,'.data/run-state/pricing-quote-attempts','2026-10-30.jsonl');

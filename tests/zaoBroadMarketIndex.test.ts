@@ -48,6 +48,9 @@ function fixtureRow(property: keyof typeof properties, date: string, observedAt:
     };
     const captures = (report.rate_cell_evidence as { captures: object[] }).captures;
     captures.push({ propertySlug: slug, stayDate: date, attemptedNetwork: true, completedAt: observedAt, pageFinalBlockStateVerified: true,
+        rawSha256:'a'.repeat(64),captureSha256:'b'.repeat(64),
+        directionalRow:{schema:'BOOKING_DIRECTIONAL_ROW_V1',captureSha256:'b'.repeat(64),rowSha256:'c'.repeat(64),directPriceEligible:false,
+            propertySlug:slug,checkin:date,checkout:stayEnd,primaryAmountJpy:amount},
         blockStateVerified: true, httpStatus: 200, cells: 1, problems: [], initialLoadHandoffVerified: true,
         initialLoadReadiness: {status:'QUIET_BEFORE_INFORMATION',pendingRequests:0},
         currentDocumentHttpProof:{schema:'BOOKING_CURRENT_DOCUMENT_HTTP_PROOF_V1',status:'BOUND_200',responseStatus:200},
@@ -102,7 +105,7 @@ describe('Zao normalized regional listing curve', () => {
         expect(analyze(rows).days[0]!.failures.BROAD_CAPTURE_INCOMPLETE).toBe(1);
     });
     it.each([{status:'NO_SELECTED_CAPTURE'}, {status:'INITIAL_LOAD_NOT_QUIESCENT_NO_INFORMATION'},
-        {initialLoadHandoffVerified:false}, {problems:['CAPTURE_UNVERIFIED']}, {cells:0},
+        {directionalRow:null},{captureSha256:'f'.repeat(64)},{initialLoadHandoffVerified:false}, {problems:['CAPTURE_UNVERIFIED']}, {cells:0},
         {currentDocumentHttpProof:undefined}, {previewRowPolicyDiagnostics:undefined}])('never treats cleanup as capture: %j', fault=>{
         const rows=fixtures([1.1,1.1,1.1]);
         const report=reports.get('auto_runner_market_refresh_rotating_20261101_120000')!;
