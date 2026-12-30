@@ -34,6 +34,66 @@ it('never loses a pending request or records arbitrary metadata at the deadline'
   pendingByPhaseAndType:{'GET.image.baseline':1,'OTHER.other.duringQuiet':1}});
  expect(b.finishQuietHandoff()).toBe(false);
 });
+it('uses only the unspent navigation time for three delayed baseline POSTs, then requires fresh quiet',async()=>{
+ const {p,b}=fixture();
+ b.beginNavigation(35_000);
+ const posts=Array.from({length:3},()=>({method:()=> 'POST',resourceType:()=> 'fetch'}));
+ for(const q of posts)p.emit('request',q);
+ await vi.advanceTimersByTimeAsync(12_000);
+ const passive=b.drainBeforeInformation(()=>true);
+ await vi.advanceTimersByTimeAsync(8000);
+ for(const q of posts)p.emit('requestfinished',q);
+ await vi.advanceTimersByTimeAsync(50);
+ expect(await passive).toBe(true);
+ let ready=false;
+ const end=b.waitForFreshQuiet().then(v=>{ready=true;return v;});
+ await vi.advanceTimersByTimeAsync(499);expect(ready).toBe(false);
+ await vi.advanceTimersByTimeAsync(1);
+ expect(await end).toMatchObject({status:'QUIET_BEFORE_INFORMATION',pendingRequests:0,settledRequests:3,initialDiagnostics:{drain:{remainingAtStartMs:23000,pendingAtStart:3,pendingAtEnd:0}}});
+ expect(b.finishQuietHandoff()).toBe(true);
+});
+it('headers, a new document and reaching the navigation deadline cannot clear even one pending POST',async()=>{
+ const {p,b}=fixture(),f={};Object.assign(p,{mainFrame:()=>f});
+ b.beginNavigation(35_000);
+ const q={method:()=> 'POST',resourceType:()=> 'fetch'};
+ p.emit('request',q);p.emit('response',{request:()=>q});
+ await vi.advanceTimersByTimeAsync(34_000);p.emit('framenavigated',f);
+ const passive=b.drainBeforeInformation(()=>true);
+ await vi.advanceTimersByTimeAsync(1000);expect(await passive).toBe(true);
+ const end=b.waitForFreshQuiet();
+ await vi.advanceTimersByTimeAsync(5000);
+ expect(await end).toMatchObject({status:'TIMED_OUT_NO_INFORMATION',pendingRequests:1,pendingByPhaseAndType:{'POST.fetch.baseline':1},
+  initialDiagnostics:{mainFrameCommits:1,beforeLatestCommit:1,oldestMs:40_000,withResponseHeaders:1,drain:{waitedMs:1000,remainingAtStartMs:1000,pendingAtEnd:1}}});
+ expect(b.finishQuietHandoff()).toBe(false);expect(p.listenerCount('response')+p.listenerCount('framenavigated')).toBe(0);
+});
+it('a spent navigation allowance adds no wait and the ordinary final guard still refuses pending traffic',async()=>{
+ const {p,b,r}=fixture();b.beginNavigation(35000);p.emit('request',r);
+ await vi.advanceTimersByTimeAsync(35001);expect(await b.drainBeforeInformation(()=>true)).toBe(false);
+ const end=b.waitForFreshQuiet();await vi.advanceTimersByTimeAsync(5000);
+ expect(await end).toMatchObject({status:'TIMED_OUT_NO_INFORMATION',pendingRequests:1,initialDiagnostics:{drain:{remainingAtStartMs:0,waitedMs:0}}});
+ expect(b.finishQuietHandoff()).toBe(false);
+});
+it('cannot roll a deadline forward or repeat the passive drain',async()=>{
+ const {b}=fixture();b.beginNavigation(35000);expect(()=>b.beginNavigation(35000)).toThrow('INITIAL_NAVIGATION_BUDGET');
+ expect((await b.waitForFreshQuiet()).status).toBe('UNVERIFIED_NO_INFORMATION');
+ const {b:c}=fixture();c.beginNavigation(35000);
+ expect(await c.drainBeforeInformation(()=>true)).toBe(false);
+ await expect(c.drainBeforeInformation(()=>true)).rejects.toThrow('INITIAL_DRAIN_UNVERIFIED');
+});
+it('aborts passive waiting on a guard stop without clearing requests',async()=>{
+ const {p,b,r}=fixture();b.beginNavigation(35000);p.emit('request',r);
+ let clear=true;const pending=expect(b.drainBeforeInformation(()=>clear)).rejects.toThrow('INITIAL_DRAIN_INTERRUPTED');
+ clear=false;await vi.advanceTimersByTimeAsync(50);await pending;
+ expect(b.finishQuietHandoff()).toBe(false);
+});
+it('new traffic cannot keep the first drain alive or escape the arm barrier',async()=>{
+ const {p,b,r}=fixture();b.beginNavigation(35000);p.emit('request',r);
+ const passive=b.drainBeforeInformation(()=>true);p.emit('request',{});p.emit('requestfinished',r);
+ await vi.advanceTimersByTimeAsync(50);expect(await passive).toBe(true);
+ const end=b.waitForFreshQuiet();await vi.advanceTimersByTimeAsync(5000);
+ expect(await end).toMatchObject({status:'TIMED_OUT_NO_INFORMATION',pendingRequests:1,initialDiagnostics:{drain:{waitedMs:50}}});
+ expect(b.finishQuietHandoff()).toBe(false);
+});
 function fixture(){vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']});const p=new EventEmitter() as EventEmitter&{isClosed:()=>boolean};p.isClosed=()=>false;return {p,b:observeBookingInitialLoad(p as unknown as Page),r:{} as Request};}
 it('requires a NEW quiet window even when the earlier load was already idle',async()=>{const {p,b,r}=fixture();p.emit('request',r);p.emit('requestfinished',r);await vi.advanceTimersByTimeAsync(1000);let done=false;const result=b.waitForFreshQuiet().then(x=>{done=true;return x;});await vi.advanceTimersByTimeAsync(499);expect(done).toBe(false);await vi.advanceTimersByTimeAsync(1);expect((await result).status).toBe('QUIET_BEFORE_INFORMATION');b.dispose();});
 it('passive delayed traffic resets quiet time without any UI operation',async()=>{const {p,b,r}=fixture();let done=false;const result=b.waitForFreshQuiet().then(x=>{done=true;return x;});await vi.advanceTimersByTimeAsync(100);p.emit('request',r);await vi.advanceTimersByTimeAsync(100);p.emit('requestfinished',r);await vi.advanceTimersByTimeAsync(499);expect(done).toBe(false);await vi.advanceTimersByTimeAsync(1);expect(await result).toMatchObject({status:'QUIET_BEFORE_INFORMATION',startedRequests:1,settledRequests:1,pendingRequests:0});b.dispose();});

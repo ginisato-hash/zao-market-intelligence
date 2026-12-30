@@ -9,7 +9,7 @@ import ts from 'typescript';
 import {chromium,type Browser} from 'playwright';
 import {launchOwnedBookingBrowser,ownedBookingBrowserStatus,terminateOwnedBookingBrowser} from '../src/services/bookingOwnedBrowser';
 import {createAnonymousBookingCaptureContext} from '../src/services/bookingProductObservability';
-import {captureBookingRateCells,deriveBookingRateCell} from '../src/services/bookingRateCellEvidence';
+import {captureBookingRateCells,deriveBookingRateCell,directionalBookingReceipt} from '../src/services/bookingRateCellEvidence';
 import {BookingUiBlockGuard} from '../src/services/bookingUiBlockGuard';
 import {listingCaptureFinalGuardClear} from '../src/services/observedListingRelative';
 import {classifyBlock} from '../src/services/crawlThrottlePolicy';
@@ -26,7 +26,7 @@ function actualCollector(overrides:Record<string,unknown>){
  const fixtureNow=Date.parse('2027-01-14T12:00:00+09:00');
  const dependencies={
   buildBookingPreviewRowPolicyDiagnostics:(row:any)=>buildBookingPreviewRowPolicyDiagnostics({warning_flags:[],...row}),
-  observeBookingCurrentDocument,InvalidCollectionStay,
+  observeBookingCurrentDocument,directionalBookingReceipt,InvalidCollectionStay,
   isFutureStay:(date:string)=>isFutureStay(date,'2027-01-14'),
   requireFutureStay:(...args:Parameters<typeof requireFutureStay>)=>{
    const clock=vi.spyOn(Date,'now').mockReturnValue(fixtureNow);
@@ -70,11 +70,17 @@ it('baseline screenshot resources cannot poison the strict information phase or 
  }finally{for(const b of browsers)await terminateOwnedBookingBrowser(b);rmSync(debug,{recursive:true,force:true});}
 },30000);
 
-async function runFreshLoadFixture(mode:'delayed-baseline'|'click-post'|'timeout'|'without-barrier'|'precheck-baseline'|'during-arm'|'before-route-ready'|'quantity-change'|'header-change'|'unmatched-final'){
+async function runFreshLoadFixture(mode:'precheck-triplet'|'delayed-baseline'|'click-post'|'timeout'|'without-barrier'|'precheck-baseline'|'during-arm'|'before-route-ready'|'quantity-change'|'header-change'|'unmatched-final'){
  const browsers:Browser[]=[],launch=async()=>{const b=await launchOwnedBookingBrowser();browsers.push(b);return b;},debug=mkdtempSync(join(tmpdir(),'booking-fresh-load-'));
  let documents=0,baselinePosts=0,reservations=0,barrierEntries=0,armed=0,informationClicks=0;
  let fixturePage:any;
- class ObservedGuard extends BookingUiBlockGuard {async closeReadOnlyInformationPage(){if(mode==='without-barrier')await new Promise(r=>setTimeout(r,300));informationClicks+=await fixturePage.evaluate(()=>(window as any).fixtureInformationClicks??0).catch(()=>0);return super.closeReadOnlyInformationPage();}private injected=false;private finalInjected=false;async armReadOnlyInformation(){if(['precheck-baseline','quantity-change','header-change'].includes(mode)&&!this.injected){this.injected=true;await fixturePage.evaluate((m:string)=>{setTimeout(()=>{if(m==='precheck-baseline')void fetch('/precheck-delayed',{method:'POST'}).catch(()=>{});else if(m==='quantity-change')(document.querySelector('#hprt-table select') as HTMLSelectElement).value='1';else document.querySelector('[data-testid="searchbox-dates-container"]')!.setAttribute('aria-label','2027年1月17日(日) — 2027年1月18日(月)');},250);},mode);}await super.armReadOnlyInformation();armed++;}
+ class ObservedGuard extends BookingUiBlockGuard {async closeReadOnlyInformationPage(){if(mode==='without-barrier')await new Promise(r=>setTimeout(r,300));informationClicks+=await fixturePage.evaluate(()=>(window as any).fixtureInformationClicks??0).catch(()=>0);return super.closeReadOnlyInformationPage();}private injected=false;private finalInjected=false;async armReadOnlyInformation(){
+   if(mode==='precheck-triplet'){
+    const started=fixturePage.waitForRequest((r:{url:()=>string})=>r.url().endsWith('/delayed-2'));
+    await fixturePage.evaluate(()=>{for(let i=0;i<3;i++)void fetch('/delayed-'+i,{method:'POST'}).catch(()=>{});});
+    await started;
+   }
+   if(['precheck-baseline','quantity-change','header-change'].includes(mode)&&!this.injected){this.injected=true;await fixturePage.evaluate((m:string)=>{setTimeout(()=>{if(m==='precheck-baseline')void fetch('/precheck-delayed',{method:'POST'}).catch(()=>{});else if(m==='quantity-change')(document.querySelector('#hprt-table select') as HTMLSelectElement).value='1';else document.querySelector('[data-testid="searchbox-dates-container"]')!.setAttribute('aria-label','2027年1月17日(日) — 2027年1月18日(月)');},250);},mode);}await super.armReadOnlyInformation();armed++;}
  // Exercise the arm-time installer only in its two dedicated race tests.
  // All other cases use the owned preinstalled path from about:blank.
  override async prepareInformationRoutesBeforeNavigation(){
@@ -86,7 +92,8 @@ async function runFreshLoadFixture(mode:'delayed-baseline'|'click-post'|'timeout
  const collect=actualCollector({launchOwnedBookingBrowser:launch,ownedBookingBrowserStatus,terminateOwnedBookingBrowser,USER_AGENT:'synthetic-agent',observeBookingInitialLoad:readiness,
   createAnonymousBookingCaptureContext:async(b:Browser,agent:string)=>{
    const context=await createAnonymousBookingCaptureContext(b,agent);
-   await context.route('**/*',route=>{if(route.request().isNavigationRequest())documents++;else if(route.request().method()==='POST')baselinePosts++;
+   await context.route('**/*',async route=>{if(route.request().isNavigationRequest())documents++;else if(route.request().method()==='POST')baselinePosts++;
+    if(mode==='precheck-triplet'&&route.request().url().includes('/delayed-'))await new Promise(r=>setTimeout(r,6100));
     return route.fulfill({status:200,contentType:'text/html; charset=utf-8',body:(mode==='header-change'?productFactsFixtureHtml():guardedCalendarFixture('normal')).replace("<div class='prco-wrapper'>￥20,000</div>","<div class='prco-wrapper'>1泊 大人2名 ￥20,000</div>")});});
    if(mode==='during-arm'){const route=context.route.bind(context);context.route=(async(...args:Parameters<typeof context.route>)=>{const installed=await route(...args);await fixturePage.evaluate(()=>fetch('/during-arm',{method:'POST'}).catch(()=>{}));return installed;}) as typeof context.route;}
    if(mode==='before-route-ready'){const route=context.route.bind(context);context.route=(async(...args:Parameters<typeof context.route>)=>{await fixturePage.evaluate(()=>fetch('/before-route-ready',{method:'POST'}).catch(()=>{}));return route(...args);}) as typeof context.route;}
@@ -109,6 +116,13 @@ async function runFreshLoadFixture(mode:'delayed-baseline'|'click-post'|'timeout
  try{const rows=await collect(targets,debug,'2027-01-15T00:00:00+09:00',undefined,captures,()=>{reservations++;return true;},null,undefined,loop);return {rows,captures,documents,baselinePosts,reservations,barrierEntries,armed,informationClicks,loop};}
  finally{for(const b of browsers)await terminateOwnedBookingBrowser(b);rmSync(debug,{recursive:true,force:true});}
 }
+it('the actual collector waits once for delayed baseline traffic, then reads both properties under fresh guards',async()=>{
+ const r=await runFreshLoadFixture('precheck-triplet');
+ expect([r.rows.length,r.documents,r.reservations,r.baselinePosts,r.barrierEntries,r.armed]).toEqual([2,2,2,6,2,2]);
+ for(const c of r.captures)expect(c).toMatchObject({cells:1,initialLoadHandoffVerified:true,informationRequestRefused:false,
+  protocolPostFetch:{scope:'PAGE_SESSION_POST_FETCH_DIAGNOSTIC_ONLY',started:3,finished:3,pending:0,overflow:false},
+  initialLoadReadiness:{status:'QUIET_BEFORE_INFORMATION',pendingRequests:0,initialDiagnostics:{drain:{pendingAtStart:3,pendingAtEnd:0}}}});
+},30000);
 it('waits for a fresh passive window after screenshots; delayed baseline POST never enters the information guard',async()=>{const r=await runFreshLoadFixture('delayed-baseline');expect(r.rows).toHaveLength(2);expect(r.documents).toBe(2);expect(r.baselinePosts).toBe(2);expect(r.barrierEntries).toBe(2);expect(r.captures.every(c=>c.cells===1&&c.informationRequestRefused===false&&c.pageFinalBlockStateVerified===true)).toBe(true);expect(r.captures.every(c=>(c.initialLoadReadiness as any).status==='QUIET_BEFORE_INFORMATION')).toBe(true);},30000);
 it('v2 aborts click POSTs without discarding independently unchanged rows or later properties',async()=>{const r=await runFreshLoadFixture('click-post');expect(r.rows).toHaveLength(2);expect(r.reservations).toBe(2);expect(r.documents).toBe(2);expect(r.baselinePosts).toBe(0);expect(r.captures.every(c=>c.cells===1&&c.informationRequestRefused===true&&c.pageFinalBlockStateVerified===true)).toBe(true);},30000);
 it('a never-quiet page receives no information interaction or retry',async()=>{const r=await runFreshLoadFixture('timeout');expect(r.rows).toHaveLength(2);expect(r.armed).toBe(0);expect(r.barrierEntries).toBe(2);expect(r.captures.every(c=>c.status==='INITIAL_LOAD_NOT_QUIESCENT_NO_INFORMATION')).toBe(true);expect(r.baselinePosts).toBe(0);},30000);
