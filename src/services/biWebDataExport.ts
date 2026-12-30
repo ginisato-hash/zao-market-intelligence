@@ -1,3 +1,4 @@
+import { collectionDay, isCivilDate } from "./collectionStayDate";
 // Phase ZMI BI Web — unified-source BI dataset builder (pure).
 //
 // Collapses ZMI canonical history into ONE unified market view per
@@ -291,6 +292,13 @@ export function latestObservations(rows: readonly BiHistoryRow[]): BiHistoryRow[
     const key = `${r.source}|${r.canonical_property_name}|${r.checkin}`;
     const prev = latest.get(key);
     if (prev === undefined || r.collected_at_jst > prev.collected_at_jst) latest.set(key, r);
+    else if (r.collected_at_jst === prev.collected_at_jst && JSON.stringify(prev) !== JSON.stringify(r)) {
+      // Never resolve a conflict by CSV order or borrow an older price.
+      latest.set(key, { source: r.source, canonical_property_name: r.canonical_property_name,
+        checkin: r.checkin, collected_at_jst: r.collected_at_jst, source_slug_or_code: "", checkout: "",
+        availability_status: "excluded", normalized_total_price: null, is_price_usable_for_dp_directional: false,
+        is_price_excluded_from_dp: true, dp_exclusion_reason: "conflicting_latest_rows", tier: "" });
+    }
   }
   return [...latest.values()];
 }
@@ -452,7 +460,7 @@ export function unifyByPropertyCheckin(latest: readonly BiHistoryRow[]): Unified
       room_basis_confidence: roomBasisConf,
       price_confidence_reason: priceConfidenceReason,
       low_confidence_reason: lowConfidenceReason,
-      inventory_confidence: inventoryConfidence(sourceCount),
+      inventory_confidence: inventoryConfidence(available + soldOut),
       latest_collected_at_jst: latestCollected,
       is_room_only_comp: (ROOM_ONLY_COMPS as readonly string[]).includes(first.canonical_property_name),
       is_own_property: (OWN_PROPERTIES as readonly string[]).includes(first.canonical_property_name),
@@ -683,6 +691,7 @@ export interface BiMetadata {
   dropped_past_period_keys_count: number;
   dropped_past_rows_count: number;
   availability_breakdown: AvailabilityBreakdown;
+  monitoring_only_rows: number;
   availability_rate_policy: string;
 }
 
@@ -695,6 +704,10 @@ export function buildBiMetadata(input: {
 }): BiMetadata {
   const latestCollected = input.latest.reduce((acc, r) => (r.collected_at_jst > acc ? r.collected_at_jst : acc), "");
   const retained = input.retention.retainedRows;
+  const generated = Date.parse(input.generatedAtJst);
+  const day = Number.isFinite(generated) ? Date.parse(collectionDay(generated)) : NaN;
+  const scope = retained.filter(r => isCivilDate(r.checkin) && Date.parse(r.checkin) > day &&
+    Date.parse(r.checkin) <= day + 90 * 86_400_000);
   return {
     generated_at_jst: input.generatedAtJst,
     latest_collected_at_jst: latestCollected,
@@ -713,8 +726,9 @@ export function buildBiMetadata(input: {
     retained_period_keys: sortPeriodKeys(input.retention.retained_period_keys),
     dropped_past_period_keys_count: input.retention.dropped_past_period_keys.length,
     dropped_past_rows_count: input.retention.dropped_past_rows_count,
-    availability_breakdown: availabilityBreakdown(retained),
+    availability_breakdown: availabilityBreakdown(scope),
+    monitoring_only_rows: retained.length - scope.length,
     availability_rate_policy:
-      "ota_unavailable_rate=sold_out/(available+sold_out); data_missing_rate=(not_found+failed+excluded)/total; not_found/failed/excluded never counted as sold_out"
+      "D+1..90 JST only; ota_unavailable_rate=sold_out/(available+sold_out); data_missing_rate=(not_found+failed+excluded)/total; not_found/failed/excluded never counted as sold_out"
   };
 }

@@ -1,6 +1,6 @@
 // Execute the actual runner function, without importing its scheduled entry or any DB/API path.
 // Every browser request is served by owned synthetic HTML. No external networking.
-import {it,expect} from 'vitest';
+import {it,expect,vi} from 'vitest';
 import {readFileSync,mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -17,9 +17,21 @@ import {productFactsFixtureHtml} from './fixtures/bookingProductFactsPage';
 import {guardedCalendarFixture} from './fixtures/bookingGuardedCalendarPage';
 import {observeBookingInitialLoad} from '../src/services/bookingInitialLoadBarrier';
 import {observeBookingCurrentDocument} from '../src/services/bookingCurrentDocument';
+import {buildBookingPreviewRowPolicyDiagnostics} from '../src/services/autoRunnerMarketRefresh';
+import {isFutureStay,requireFutureStay,InvalidCollectionStay} from '../src/services/collectionStayDate';
 
 function actualCollector(overrides:Record<string,unknown>){
- const dependencies={observeBookingCurrentDocument,...overrides};
+ // These synthetic documents have fixed stay URLs. Pin only the synchronous
+ // calendar checks, leaving the real browser and safety deadlines untouched.
+ const fixtureNow=Date.parse('2027-01-14T12:00:00+09:00');
+ const dependencies={
+  buildBookingPreviewRowPolicyDiagnostics:(row:any)=>buildBookingPreviewRowPolicyDiagnostics({warning_flags:[],...row}),
+  observeBookingCurrentDocument,InvalidCollectionStay,
+  isFutureStay:(date:string)=>isFutureStay(date,'2027-01-14'),
+  requireFutureStay:(...args:Parameters<typeof requireFutureStay>)=>{
+   const clock=vi.spyOn(Date,'now').mockReturnValue(fixtureNow);
+   try{return requireFutureStay(...args);}finally{clock.mockRestore();}
+  },...overrides};
  const path=new URL('../src/scripts/runAutoRunnerMarketRefreshRotating.ts',import.meta.url),source=readFileSync(path,'utf8');
  const parsed=ts.createSourceFile('runner.ts',source,ts.ScriptTarget.ES2022,true);
  const declaration=parsed.statements.find(s=>ts.isFunctionDeclaration(s)&&s.name?.text==='collectBookingLive');
@@ -48,7 +60,7 @@ it('baseline screenshot resources cannot poison the strict information phase or 
   join,mkdirSync,writeFileSync,createHash,BookingUiBlockGuard,observeBookingInitialLoad,captureBookingRateCells,deriveBookingRateCell,classifyBlock,
   analyzeBookingRenderedDomSignals:()=>({synthetic:true}),buildBookingRenderedDomRow:(x:unknown)=>x,toPreviewRow:(x:unknown)=>x,
   sanitizeBookingUrl:()=> 'synthetic',toSingleLine:(x:unknown)=>String(x)});
- const targets=['no-rate','external','external-two'].map(property_slug=>({property_slug,canonical_property_name:'synthetic',checkin:'2027-01-15'})),captures:Array<Record<string,unknown>>=[];
+ const targets=['no-rate','external','external-two'].map(property_slug=>({property_slug,canonical_property_name:'synthetic',reason_codes:[],checkin:'2027-01-15'})),captures:Array<Record<string,unknown>>=[];
  try{
   const rows=await collect(targets,debug,'2027-01-15T00:00:00+09:00',undefined,captures,()=>{reservations++;return true;});
   expect(rows).toHaveLength(3);expect(reservations).toBe(3);expect(shots).toBe(3);expect(served).toBe(6);
@@ -63,6 +75,12 @@ async function runFreshLoadFixture(mode:'delayed-baseline'|'click-post'|'timeout
  let documents=0,baselinePosts=0,reservations=0,barrierEntries=0,armed=0,informationClicks=0;
  let fixturePage:any;
  class ObservedGuard extends BookingUiBlockGuard {async closeReadOnlyInformationPage(){if(mode==='without-barrier')await new Promise(r=>setTimeout(r,300));informationClicks+=await fixturePage.evaluate(()=>(window as any).fixtureInformationClicks??0).catch(()=>0);return super.closeReadOnlyInformationPage();}private injected=false;private finalInjected=false;async armReadOnlyInformation(){if(['precheck-baseline','quantity-change','header-change'].includes(mode)&&!this.injected){this.injected=true;await fixturePage.evaluate((m:string)=>{setTimeout(()=>{if(m==='precheck-baseline')void fetch('/precheck-delayed',{method:'POST'}).catch(()=>{});else if(m==='quantity-change')(document.querySelector('#hprt-table select') as HTMLSelectElement).value='1';else document.querySelector('[data-testid="searchbox-dates-container"]')!.setAttribute('aria-label','2027年1月17日(日) — 2027年1月18日(月)');},250);},mode);}await super.armReadOnlyInformation();armed++;}
+ // Exercise the arm-time installer only in its two dedicated race tests.
+ // All other cases use the owned preinstalled path from about:blank.
+ override async prepareInformationRoutesBeforeNavigation(){
+  if(mode==='during-arm'||mode==='before-route-ready')return;
+  return super.prepareInformationRoutesBeforeNavigation();
+ }
  async finishReadOnlyInformation(){if(mode==='unmatched-final'&&!this.finalInjected&&fixturePage.isClosed()){this.finalInjected=true;(this as any).informationRequestSeen({method:()=> 'GET',resourceType:()=> 'xhr',isNavigationRequest:()=>false});}await super.finishReadOnlyInformation();}}
  const readiness=mode==='timeout'?()=>({waitForFreshQuiet:async()=>{barrierEntries++;return {status:'TIMED_OUT_NO_INFORMATION'};},finishQuietHandoff:()=>false,dispose:()=>{}}):mode==='without-barrier'?()=>({waitForFreshQuiet:async()=>({status:'QUIET_BEFORE_INFORMATION'}),finishQuietHandoff:()=>true,dispose:()=>{}}):(page:any)=>{const b=observeBookingInitialLoad(page);return {...b,waitForFreshQuiet:async()=>{barrierEntries++;return b.waitForFreshQuiet();}};};
  const collect=actualCollector({launchOwnedBookingBrowser:launch,ownedBookingBrowserStatus,terminateOwnedBookingBrowser,USER_AGENT:'synthetic-agent',observeBookingInitialLoad:readiness,
@@ -86,7 +104,7 @@ async function runFreshLoadFixture(mode:'delayed-baseline'|'click-post'|'timeout
   join,mkdirSync,writeFileSync,createHash,BookingUiBlockGuard:ObservedGuard,captureBookingRateCells,deriveBookingRateCell,classifyBlock,
   analyzeBookingRenderedDomSignals:()=>({synthetic:true}),buildBookingRenderedDomRow:(x:unknown)=>x,toPreviewRow:(x:unknown)=>x,
   sanitizeBookingUrl:()=> 'synthetic',toSingleLine:(x:unknown)=>String(x)});
- const targets=['external','external-two'].map(property_slug=>({property_slug,canonical_property_name:'synthetic',checkin:'2027-01-15'})),captures:Array<Record<string,unknown>>=[];
+ const targets=['external','external-two'].map(property_slug=>({property_slug,canonical_property_name:'synthetic',reason_codes:[],checkin:'2027-01-15'})),captures:Array<Record<string,unknown>>=[];
  const loop:Record<string,unknown>={};
  try{const rows=await collect(targets,debug,'2027-01-15T00:00:00+09:00',undefined,captures,()=>{reservations++;return true;},null,undefined,loop);return {rows,captures,documents,baselinePosts,reservations,barrierEntries,armed,informationClicks,loop};}
  finally{for(const b of browsers)await terminateOwnedBookingBrowser(b);rmSync(debug,{recursive:true,force:true});}
@@ -96,7 +114,7 @@ it('v2 aborts click POSTs without discarding independently unchanged rows or lat
 it('a never-quiet page receives no information interaction or retry',async()=>{const r=await runFreshLoadFixture('timeout');expect(r.rows).toHaveLength(2);expect(r.armed).toBe(0);expect(r.barrierEntries).toBe(2);expect(r.captures.every(c=>c.status==='INITIAL_LOAD_NOT_QUIESCENT_NO_INFORMATION')).toBe(true);expect(r.baselinePosts).toBe(0);},30000);
 it('v2 keeps a safely aborted late request separate from row verification',async()=>{const r=await runFreshLoadFixture('without-barrier');expect(r.rows).toHaveLength(2);expect(r.baselinePosts).toBe(0);expect(r.captures.every(c=>c.informationRequestRefused===true&&c.pageFinalBlockStateVerified===true)).toBe(true);},30000);
 it('checks quiet at the arm boundary after passive prechecks, before any information click',async()=>{const r=await runFreshLoadFixture('precheck-baseline');expect(r.rows).toHaveLength(2);expect(r.baselinePosts).toBe(2);expect(r.barrierEntries).toBe(2);expect(r.captures.every(c=>c.cells===1&&c.initialLoadHandoffVerified===true&&c.informationRequestRefused===false&&c.initialLoadReadinessPhase==='IMMEDIATELY_BEFORE_INFORMATION_ARM')).toBe(true);},30000);
-it('traffic during guard installation stays denied and cannot inherit the earlier quiet snapshot',async()=>{const r=await runFreshLoadFixture('during-arm');expect(r.rows).toHaveLength(2);expect(r.baselinePosts).toBe(0);expect(r.captures[0]).toMatchObject({cells:0,initialLoadHandoffVerified:false,informationRequestRefused:true,pageFinalBlockStateVerified:false,observedDeniedRequestPhase:'ARMING'});},30000);
+it('arm-time installer denies traffic without inheriting the earlier quiet snapshot',async()=>{const r=await runFreshLoadFixture('during-arm');expect(r.rows).toHaveLength(2);expect(r.baselinePosts).toBe(0);expect(r.captures[0]).toMatchObject({cells:0,initialLoadHandoffVerified:false,informationRequestRefused:true,pageFinalBlockStateVerified:false,observedDeniedRequestPhase:'ARMING'});},30000);
 it('a request seen before the information route is ready stops and verifies owned termination without converting it to an abort receipt',async()=>{
  const r=await runFreshLoadFixture('before-route-ready');expect(r.rows).toHaveLength(1);expect(r.reservations).toBe(1);expect(r.documents).toBe(1);expect(r.baselinePosts).toBe(1);expect(r.informationClicks).toBe(0);
  expect(r.captures[0]).toMatchObject({cells:0,initialLoadHandoffVerified:false,pageFinalBlockStateVerified:false,informationFailureCode:'UNABORTED_OBSERVED_REQUEST',informationDiagnostics:{lifecycle:'FINAL',termination:{verified:true,processExited:true,serverClosed:true,clientDisconnected:true},counts:{seen:1,abortSucceeded:0,unmatched:1},lastUnmatched:[{method:'POST',resourceType:'fetch',routeStarted:null,abortSucceeded:null}]}});
@@ -120,6 +138,8 @@ async function runCaptureEntryFixture(mode:'200'|'202'|'403'|'goto-timeout'|'ove
    const context=await createAnonymousBookingCaptureContext(b,agent);
    if(mode==='document-protocol-stall'){const open=context.newCDPSession.bind(context);context.newCDPSession=async page=>{const session=await open(page),send=session.send.bind(session);let docs=0;session.send=(async(method:any,params:any)=>{if(method==='DOM.getDocument'&&++docs===2)return new Promise(()=>{});return send(method,params);}) as typeof session.send;return session;};}
    let mainDocuments=0;
+   const observedStatuses:number[]=[];
+   context.on('response',response=>{if(response.request().isNavigationRequest())observedStatuses.push(response.status());});
    await context.route('**/*',route=>{
     const request=route.request(),main=request.isNavigationRequest()&&request.frame().parentFrame()===null;
     if(main)mainDocuments++;
@@ -131,8 +151,12 @@ async function runCaptureEntryFixture(mode:'200'|'202'|'403'|'goto-timeout'|'ove
    const newPage=context.newPage.bind(context);context.newPage=async()=>{const page=await newPage(),wait=page.waitForTimeout.bind(page);fixturePage=page;
     if(mode==='202-fake-timing')await page.addInitScript(()=>{const fake={responseStatus:200,get name(){return document.URL;}};Performance.prototype.getEntriesByType=function(){return [fake] as unknown as PerformanceEntryList;};});
     page.waitForTimeout=async ms=>{if(ms===5000&&['202-reload','202-wrong-tuple','200-reload-202','202-later-403','202-later-429','202-captcha'].includes(mode)){
-      await page.waitForFunction(({want})=>{const n=performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming;return n?.responseStatus===want;},{want:mode==='200-reload-202'?202:200});
-      if(mode==='202-later-403'||mode==='202-later-429')await wait(120);
+      if(mode!=='202-later-403'&&mode!=='202-later-429')await page.waitForFunction(({want})=>{const n=performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming;return n?.responseStatus===want;},{want:mode==='200-reload-202'?202:200});
+      if(mode==='202-later-403'||mode==='202-later-429'){
+       const denied=mode==='202-later-403'?403:429;
+       for(let i=0;i<80&&!observedStatuses.includes(denied);i++)await wait(25);
+       await wait(120);
+      }
     }else if(ms!==5000)await wait(ms);};
     if(mode==='goto-timeout')page.goto=(async()=>{const e=new Error('timeout https://sensitive.invalid/?cookie=secret auth=Bearer-hidden');e.name='TimeoutError';throw e;}) as typeof page.goto;
     page.screenshot=(async()=>{if(mode==='document-replaced')await page.goto(page.url());if(mode==='root-replaced')await page.evaluate((html:string)=>{document.open();document.write(html);document.close();},productFactsFixtureHtml());if(mode==='202-fake-response')(page as any).emit('response',{status:()=>200,request:()=>({isNavigationRequest:()=>true,frame:()=>page.mainFrame()})});if(mode==='overflow')for(let i=0;i<20;i++)(page as any).emit('response',{status:()=>200,request:()=>({isNavigationRequest:()=>true,frame:()=>page.mainFrame()})});return Buffer.alloc(0);}) as typeof page.screenshot;
@@ -144,7 +168,7 @@ async function runCaptureEntryFixture(mode:'200'|'202'|'403'|'goto-timeout'|'ove
   captureBookingRateCells:async(...args:Parameters<typeof captureBookingRateCells>)=>{captureCalls++;return captureBookingRateCells(...args);},deriveBookingRateCell,classifyBlock,
   analyzeBookingRenderedDomSignals:(input:unknown)=>input,buildBookingRenderedDomRow:(x:unknown)=>x,toPreviewRow:(x:unknown)=>x,sanitizeBookingUrl:()=> 'synthetic',toSingleLine:(x:unknown)=>String(x)});
  const captures:Array<Record<string,any>>=[],loop:Record<string,unknown>={};
- try{const rows=await collect([{property_slug:'synthetic',canonical_property_name:'synthetic',checkin:'2027-01-15'}],debug,'2027-01-15T00:00:00+09:00',undefined,captures,()=>true,null,undefined,loop);return {captures,rows,loop,captureCalls,browserStatuses:browsers.map(ownedBookingBrowserStatus)};}
+ try{const rows=await collect([{property_slug:'synthetic',canonical_property_name:'synthetic',reason_codes:[],checkin:'2027-01-15'}],debug,'2027-01-15T00:00:00+09:00',undefined,captures,()=>true,null,undefined,loop);return {captures,rows,loop,captureCalls,browserStatuses:browsers.map(ownedBookingBrowserStatus)};}
  finally{for(const b of browsers)await terminateOwnedBookingBrowser(b);rmSync(debug,{recursive:true,force:true});}
 }
 it.each(['200','202','403','goto-timeout'] as const)('capture entry diagnostics distinguish %s without changing the real capture or block gate',async mode=>{

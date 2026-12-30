@@ -1,3 +1,4 @@
+import { collectionDay, isFutureStay, InvalidCollectionStay, requireFutureStay } from "../services/collectionStayDate";
 import {loadCurrentCollectorQuoteReference} from '../services/currentCollectorQuoteReference';
 import {createAnonymousBookingCaptureContext} from '../services/bookingProductObservability';
 // Phase AUTO-RUNNER16X — rotating 2-hourly market refresh runner.
@@ -16,7 +17,7 @@ import {createHash} from 'node:crypto';
 import {observeCollectorSource,bindCollectorProducerEvidence} from '../services/collectorProducerEvidence';
 import {selectFixedTwoPersonSignals} from '../services/bookingFixedProductSelection';
 import type {MarketPanel} from '../services/marketTwoPersonCurve';
-import {captureBookingRateCells,deriveBookingRateCell} from '../services/bookingRateCellEvidence';
+import {captureBookingRateCells,deriveBookingRateCell,directionalBookingReceipt} from '../services/bookingRateCellEvidence';
 import {observeBookingInitialLoad} from '../services/bookingInitialLoadBarrier';
 import { readComparisonBaseline } from '../services/bookingComparisonBaseline';
 import {observeBookingCurrentDocument} from '../services/bookingCurrentDocument';
@@ -172,6 +173,10 @@ async function collectBookingLive(targets: readonly RotatingTarget[], debugPath:
       index += 1;
       if(loopDiagnostics){loopDiagnostics['visited']=index;loopDiagnostics['unvisitedTargets']=targets.length-index;}
       const target = { canonicalPropertyName: t.canonical_property_name, slug: t.property_slug };
+      if (!isFutureStay(t.checkin)) {
+        rateCellSink?.push({ propertySlug: t.property_slug, stayDate: t.checkin, status: "CHECKIN_REFUSED_NO_NETWORK", marketPriceEligible: false });
+        continue;
+      }
       const checkout = nextDay(t.checkin);
       const probeUrl = buildBookingRenderedDomUrl({ ...target, checkin: t.checkin });
       const artifactDir = join(debugPath, "booking", `${t.property_slug}_${t.checkin}`);
@@ -219,8 +224,9 @@ async function collectBookingLive(targets: readonly RotatingTarget[], debugPath:
       };
       page.on('response',mainDocumentResponse);
       try {
-        if(loopDiagnostics)loopDiagnostics['pagesStarted']=Number(loopDiagnostics['pagesStarted'])+1;
         phase='CAPTURE_GATE';if(pageGuard)await pageGuard.prepareInformationRoutesBeforeNavigation();phase='GOTO';
+        requireFutureStay(t.checkin, "booking", probeUrl);
+        if(loopDiagnostics)loopDiagnostics['pagesStarted']=Number(loopDiagnostics['pagesStarted'])+1;
         const resp = await page.goto(probeUrl, { waitUntil: "domcontentloaded", timeout: 35_000 });
         loaded = resp !== null; httpStatus = resp?.status() ?? 0;
         phase='BASELINE_WAIT';
@@ -229,17 +235,22 @@ async function collectBookingLive(targets: readonly RotatingTarget[], debugPath:
           documentProof=await documentObserver!.bind({propertySlug:t.property_slug,checkin:t.checkin,checkout});
           documentProofState=documentProof?'BOUND_200':'UNVERIFIED';
         }
-        phase='DOM_READ';
-        finalUrl = page.url();
-        const baselineTitle = await page.title().catch(() => null);
-        pageTitle = baselineTitle ?? "";
-        const bodyDeadline = performance.now() + 8_000;
-        const baselineBody = await page.locator("body").innerText({ timeout: 8_000 }).catch(() => null);
-        bodyText = baselineBody ?? "";
         const fence = async () => {
           try { await documentProof!.assertUnchanged(); }
           catch { documentProofState = 'CHANGED'; pageGuard?.failInformationCleanup(); throw Error('CURRENT_DOCUMENT_CHANGED'); }
         };
+        phase='DOM_READ';
+        const bodyDeadline = performance.now() + 8_000;
+        if(documentProof && initialLoad && pageGuard?.stateVerified && !pageGuard.hardStop && !pageGuard.reason){
+          await initialLoad.settleBeforeSample?.(bodyDeadline);
+          await fence();
+        }
+        finalUrl = page.url();
+        const baselineTitle = await page.title().catch(() => null);
+        pageTitle = baselineTitle ?? "";
+        const remaining = bodyDeadline - performance.now();
+        const baselineBody = remaining > 0 ? await page.locator("body").innerText({ timeout: Math.max(1,Math.floor(remaining)) }).catch(() => null) : null;
+        bodyText = baselineBody ?? "";
         if (documentProof && pageGuard && baselineTitle !== null && baselineBody !== null && t.reason_codes.includes('LISTING_COMPARISON_REVISIT')) {
           firstComparisonText = { pageTitle, bodyText };
           const sample = await readComparisonBaseline({
@@ -253,6 +264,9 @@ async function collectBookingLive(targets: readonly RotatingTarget[], debugPath:
         // the information guard, which must remain strict through page close.
         phase='SCREENSHOT';
         await page.screenshot({ path: screenshotPath, fullPage: true }).catch(() => undefined);
+        if(documentProof&&initialLoad&&pageGuard?.stateVerified&&!pageGuard.hardStop&&!pageGuard.reason&&performance.now()<bodyDeadline-2000){
+          await initialLoad.settleBeforeSample?.(bodyDeadline);
+        }
         phase='CAPTURE_GATE';
         if(documentProof)await fence();
         entryBlock=rateCellSink!==undefined&&documentProof?uiBlock??classifyBlock(200,`${pageTitle}\n${bodyText}`):'NOT_EVALUATED';
@@ -275,6 +289,10 @@ async function collectBookingLive(targets: readonly RotatingTarget[], debugPath:
           }catch{entryReason='CAPTURE_FAILED';rateCellRecord={propertySlug:t.property_slug,stayDate:t.checkin,status:'CAPTURE_FAILED',marketPriceEligible:false};}
         }
       } catch (caught) {
+        if (caught instanceof InvalidCollectionStay) {
+          rateCellSink?.push({ propertySlug: t.property_slug, stayDate: t.checkin, status: "CHECKIN_REFUSED_NO_NETWORK", marketPriceEligible: false });
+          continue;
+        }
         failurePhase=phase;entryReason='PRECAPTURE_EXCEPTION';
         if(phase!=='GOTO')navigationErrorClass='NON_GOTO_FAILURE';
         else{const message=caught instanceof Error?caught.message:'';navigationErrorClass=caught instanceof Error&&(caught.name==='TimeoutError'||/timeout/iu.test(message))?'TIMEOUT':/net::ERR_[A-Z_]+/u.test(message)?'NETWORK_ERROR':'OTHER';}
@@ -316,7 +334,10 @@ async function collectBookingLive(targets: readonly RotatingTarget[], debugPath:
       const domRow: BookingRenderedDomRow = buildBookingRenderedDomRow({ target, checkin: t.checkin, checkout, probeUrl, signals, debugArtifactPath: artifactDir });
       const previewRow=toPreviewRow(domRow, { screenshotPath, debugPath: artifactDir, collectedAtJst });
       rows.push(previewRow);
-      if(rateCellRecord)rateCellRecord['previewRowPolicyDiagnostics']=buildBookingPreviewRowPolicyDiagnostics(previewRow);
+      if(rateCellRecord){
+        rateCellRecord['previewRowPolicyDiagnostics']=buildBookingPreviewRowPolicyDiagnostics(previewRow);
+        if(fixedCapture)rateCellRecord['directionalRow']=directionalBookingReceipt(fixedCapture,previewRow.primary_price_numeric,previewRow.primary_room_name,previewRow.primary_room_card_text);
+      }
       writeFileSync(join(artifactDir, "probe_url_sanitized.txt"), sanitizeBookingUrl(probeUrl), "utf8");
       // Evidence sidecar (ZMI_EVIDENCE_SIDECAR_ENABLED=1 only): keep what this extractor already parsed -- no new request.
       if (evidenceSink !== undefined) captureBookingEvidence(evidenceSink, artifactDir, { slug: t.property_slug, checkin: t.checkin, checkout, collectedAtJst, probeUrl, signals });
@@ -479,6 +500,7 @@ async function run(): Promise<void> {
       for (const target of jalanMatrix.targets) {
         if (jalanIndex > 0) await sleep(jitterDelayMs());
         jalanIndex += 1;
+        if (!isFutureStay(target.checkin)) continue;
         const res = await collectTarget({ browser:browser!, target, runId, checkedAt: jst.iso, debugPath: resolve(debugPath, "jalan"), reportPath: "", csvPath: "" });
         jalanRows.push(res.row);
 
@@ -504,7 +526,7 @@ async function run(): Promise<void> {
     // rejected as page_cap_exceeded.
     const bookingCheck = buildBookingSourceLevelCheck(bookingRows, caps.booking_pages_per_run);
     const jalanCheck = buildJalanSourceLevelCheck(jalanRows, caps.jalan_pages_per_run);
-    appendPlan = buildAppendPlan({ bookingRows, jalanRows, existingKeys: readExistingKeys(), bookingSourceCheck: bookingCheck, jalanSourceCheck: jalanCheck, bookingReportPath: "", bookingCsvPath: "" });
+    appendPlan = buildAppendPlan({ appendDayJst: collectionDay(), bookingRows, jalanRows, existingKeys: readExistingKeys(), bookingSourceCheck: bookingCheck, jalanSourceCheck: jalanCheck, bookingReportPath: "", bookingCsvPath: "" });
     sourceBlockReport = buildSourceBlockReport({ bookingSourceCheck: bookingCheck, jalanSourceCheck: jalanCheck, rejectedRows: appendPlan.rejected_rows });
 
     if (quoteReference.current() && appendPlan.append_allowed && appendPlan.new_row_count > 0) {

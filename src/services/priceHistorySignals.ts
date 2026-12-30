@@ -48,6 +48,22 @@ export interface PriceHistoryInputRow {
   is_price_usable_for_dp_directional: boolean;
   basis_note: string;
   room_type_key: string;
+  // Preserved from the canonical row. Missing evidence never implies eligibility.
+  evidence?: {
+    rowHash: string;
+    direct: boolean;
+    excludedFalse: boolean;
+    priceGrade: string;
+    priceBasis: string;
+    taxBasis: string;
+    identityMatch: boolean;
+    currency: string;
+    children: string;
+    nights: string;
+    scope: string;
+    checkout: string;
+    soldOut: string;
+  };
 }
 
 export interface CompetitorPriceChange {
@@ -112,7 +128,7 @@ export interface MarketDailySignal {
 
 export function normalizeStatus(raw: string): NormalizedStatus {
   const s = (raw ?? "").trim().toLowerCase();
-  if (s === "") return "unknown";
+  if (s === "" || s === "sold_out_or_unavailable" || s === "not_sold_out") return "unknown";
   if (/(^available$|available_price_basis|販売中|空室あり|空室有)/u.test(s)) return "available";
   if (/(sold_?out|soldout|closed|満室|売り切れ|空室なし)/u.test(s)) return "sold_out";
   if (/(not_?found|not_?listed|missing|未掲載)/u.test(s)) return "not_listed";
@@ -668,6 +684,8 @@ export function parseHistoryForPriceHistory(files: readonly { filename: string; 
     const bni = idx("basis_note");
     const gai = idx("group_adults");
     const nri = idx("no_rooms");
+    const fields = new Map(h.map((name, i) => [name, i]));
+    const get = (c: string[], k: string) => (c[fields.get(k) ?? -1] ?? "").trim();
     for (const line of lines.slice(1)) {
       const c = parseCsvLine(line);
       totalRawRows += 1;
@@ -691,7 +709,22 @@ export function parseHistoryForPriceHistory(files: readonly { filename: string; 
         is_price_excluded_from_dp: exi >= 0 ? (c[exi] ?? "").toLowerCase() === "true" : false,
         is_price_usable_for_dp_directional: ddi >= 0 ? (c[ddi] ?? "").toLowerCase() === "true" : false,
         basis_note: bni >= 0 ? (c[bni] ?? "") : "",
-        room_type_key: ""
+        room_type_key: get(c, "room_type_key"),
+        evidence: {
+          rowHash: get(c, "row_hash"),
+          direct: get(c, "is_price_usable_for_dp_direct") === "true",
+          excludedFalse: get(c, "is_price_excluded_from_dp") === "false",
+          priceGrade: get(c, "normalized_total_price_confidence"),
+          priceBasis: get(c, "normalized_total_price_basis"),
+          taxBasis: get(c, "source_tax_or_fee_classification"),
+          identityMatch: get(c, "property_identity_match") === "true",
+          currency: get(c, "currency"),
+          children: get(c, "group_children"),
+          nights: get(c, "stay_nights"),
+          scope: get(c, "stay_scope"),
+          checkout: get(c, "checkout"),
+          soldOut: get(c, "sold_out_status")
+        }
       });
     }
   }

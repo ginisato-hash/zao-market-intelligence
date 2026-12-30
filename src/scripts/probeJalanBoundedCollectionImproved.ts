@@ -1,3 +1,4 @@
+import { InvalidCollectionStay, requireFutureStay } from "../services/collectionStayDate";
 // Phase JALAN-AUTO03B - improved bounded Jalan collection probe (live).
 //
 // Uses browser automation only for the 25 fixed AUTO02X Jalan property/date
@@ -141,6 +142,7 @@ export async function collectTarget(input: {
     try {
       return await collectTargetOnce({ ...input, attemptCount: attempt, retryUsed: attempt > 1 });
     } catch (error) {
+      if (error instanceof InvalidCollectionStay) throw error;
       lastError = error;
       if (attempt > 1) break;
     }
@@ -177,6 +179,7 @@ async function collectTargetOnce(input: {
   let httpStatus: number | null = null;
 
   try {
+    requireFutureStay(input.target.checkin, "jalan", input.target.target_url);
     const response = await page.goto(input.target.target_url, { waitUntil: "domcontentloaded", timeout: 25_000 });
     httpStatus = response?.status() ?? null;
     await page.waitForTimeout(1_200);

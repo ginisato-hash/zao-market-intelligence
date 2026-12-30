@@ -73,7 +73,7 @@ export async function captureBookingProductFacts(page:Page,guard:BookingUiBlockG
   out.schema='BOOKING_SELECTED_PRODUCT_FACTS_V2';
   const maxima=[...(material.roomText+'。'+material.occupancyText).normalize('NFKC').matchAll(/(?:最大宿泊人数|最大収容人数|大人の定員|定員)\s*[:：]?\s*(?:大人\s*)?(\d{1,2})\s*名/gu)].map(m=>Number(m[1]));
   const known=[...new Set(maxima)];out.passiveMaximumAdults=known.includes(1)?1:known.length===1?known[0]!:null;
-  if(!/Genius|会員限定|ログイン(?:が必要|して)|member.only|sign.in.to/iu.test(material.priceText+' '+material.conditionsText))out.anonymousPublicContext={freshUnauthenticatedContext:true,signedOutControlVisible:false,selectedRowPublicChecked:true};
+  if(material.priceText.trim()&&material.priceRoleText.trim()&&!/Genius|会員限定|ログイン(?:が必要|して)|member.only|sign.in.to/iu.test(material.priceText+' '+material.conditionsText))out.anonymousPublicContext={freshUnauthenticatedContext:true,signedOutControlVisible:false,selectedRowPublicChecked:true};
   return out; // Capacity and redundant tax modals are not mandatory v2 evidence.
  }
  const signedOut=page.locator('header [data-testid="header-sign-in-button"],header a').filter({hasText:/^(?:ログイン|Sign in)$/u});
@@ -130,19 +130,34 @@ export function readBookingProductFacts(cap:{parserVersion:string},cell:{blockId
 export async function readBookingMaterialRow(page:Page,blockId:string,v2=false){
  if(!(v2?bookingOpaqueRateId(blockId):/^\d+_\d+_2_0_0$/u.test(blockId)))throw Error('MATERIAL_ROW_ID');
  const row=page.locator(`#hprt-table tr[data-block-id="${blockId}"]`);if(await row.count()!==1)throw Error('MATERIAL_ROW_NOT_UNIQUE');
- return row.evaluate((e,id)=>{
+ return row.evaluate((e,{id,v2})=>{
   const anchors=Array.from(document.querySelectorAll('[id="room_type_id_'+id+'"]')).filter(a=>a.getBoundingClientRect().width>0&&a.getBoundingClientRect().height>0);
   if(anchors.length!==1)throw Error('MATERIAL_ROOM_ID_NOT_UNIQUE');const anchor=anchors[0] as HTMLElement;
+  // Only a visible price inside this rate row can support the selected quantity.
+  // Inline browser callbacks avoid Node-only helpers when serialized by tsx.
+  const roles=Array.from(e.querySelectorAll<HTMLElement>('.hprt-table-cell-price .prco-wrapper,[data-testid="price-and-discounted-price"]')).filter(node=>node.getBoundingClientRect().width>0&&node.getBoundingClientRect().height>0&&
+    node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})&&!node.closest('[aria-hidden="true"],[hidden]'));
+  const distinct=roles.filter(r=>r.closest('tr')===e&&!roles.some(p=>p!==r&&p.contains(r)));
+  const conflicts=roles.some(r=>r.closest('tr')!==e||roles.some(p=>p!==r&&p.contains(r)&&p.innerText.trim()!==r.innerText.trim()));
+  const role=!conflicts&&distinct.length===1?distinct[0]:undefined;
+  const legacy=e.querySelector<HTMLElement>('.hprt-table-cell-price');
+  const price=role?.closest<HTMLElement>('.hprt-table-cell-price,td')??role;
+  const selects=Array.from(e.querySelectorAll('select')).filter(node=>node.closest('tr')===e&&node.getBoundingClientRect().width>0&&node.getBoundingClientRect().height>0&&
+    node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})&&!node.closest('[aria-hidden="true"],[hidden]'));
+  const one=selects.length===1?Array.from(selects[0]!.options).filter(o=>o.value==='1'):[];
+  const option=one.length===1?one[0]:undefined;
+  const enabled=!!option&&!option.disabled&&!option.closest('optgroup')?.disabled&&
+    !selects[0]!.matches(':disabled')&&!option.closest('[hidden],[aria-disabled="true"],[aria-hidden="true"]');
   return {rowVisible:e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0,
    roomName:anchor.innerText.slice(0,4001),roomText:((anchor.closest('th') as HTMLElement|null)?.innerText??'').slice(0,4001),occupancyText:((e.querySelector('.hprt-table-cell-occupancy') as HTMLElement|null)?.innerText??'').slice(0,4001),
-   priceText:((e.querySelector('.hprt-table-cell-price') as HTMLElement|null)?.innerText??'').slice(0,4001),priceRoleText:((e.querySelector('.hprt-table-cell-price .prco-wrapper') as HTMLElement|null)?.innerText??'').slice(0,4001),
+   priceText:((v2?price:legacy)?.innerText??'').slice(0,4001),priceRoleText:((v2?role:legacy?.querySelector<HTMLElement>('.prco-wrapper'))?.innerText??'').slice(0,4001),
    conditionsText:((e.querySelector('.hprt-table-cell-conditions') as HTMLElement|null)?.innerText??'').slice(0,4001),
    taxDetails:Array.from(e.querySelectorAll('.hprt-table-cell-price .hptr-taxinfo-block')).filter(t=>t.getBoundingClientRect().width>0&&t.getBoundingClientRect().height>0).slice(0,6).map(t=>{const label=((t.querySelector('.hptr-taxinfo-label') as HTMLElement|null)?.innerText??'').trim(),all=(t as HTMLElement).innerText.trim();return {label:label.slice(0,51),details:(all.startsWith(label)&&label!==''?all.slice(label.length).trim():'').slice(0,1001)};}),
-   oneRoomOptionText:(Array.from(e.querySelectorAll('select option')).find(x=>(x as HTMLOptionElement).value==='1')?.textContent??'').slice(0,4001),
-   oneRoomOptionEnabled:Array.from(e.querySelectorAll('select option')).some(x=>(x as HTMLOptionElement).value==='1'&&!(x as HTMLOptionElement).disabled&&(x.closest('select') as HTMLSelectElement|null)?.disabled===false&&(x.closest('select')?.getBoundingClientRect().width??0)>0&&(x.closest('select')?.getBoundingClientRect().height??0)>0&&x.closest('select')?.getAttribute('aria-disabled')!=='true'&&!(x.closest('optgroup') as HTMLOptGroupElement|null)?.disabled),
+   oneRoomOptionText:v2?(option?.textContent??'').slice(0,4001):(Array.from(e.querySelectorAll('select option')).find(x=>(x as HTMLOptionElement).value==='1')?.textContent??'').slice(0,4001),
+   oneRoomOptionEnabled:v2?enabled:Array.from(e.querySelectorAll('select option')).some(x=>(x as HTMLOptionElement).value==='1'&&!(x as HTMLOptionElement).disabled&&(x.closest('select') as HTMLSelectElement|null)?.disabled===false&&(x.closest('select')?.getBoundingClientRect().width??0)>0&&(x.closest('select')?.getBoundingClientRect().height??0)>0&&x.closest('select')?.getAttribute('aria-disabled')!=='true'&&!(x.closest('optgroup') as HTMLOptGroupElement|null)?.disabled),
    selectedValues:Array.from(e.querySelectorAll('select')).slice(0,6).map(x=>(x as HTMLSelectElement).value),policyControlId:e.querySelector('.hprt-table-cell-conditions button[aria-controls]')?.getAttribute('aria-controls')??null,
    roomHref:anchor.getAttribute('href'),roomControls:anchor.getAttribute('aria-controls')};
- },blockId.split('_')[0]!);
+ },{id:blockId.split('_')[0]!,v2});
 }
 export async function readBookingHeaderSnapshot(page:Page){
  const date=page.locator('#hp_availability_style_changes').getByTestId('searchbox-dates-container'),party=page.locator('#hp_availability_style_changes').getByRole('button',{name:/宿泊人数と部屋数/}),login=page.locator('header [data-testid="header-sign-in-button"],header a').filter({hasText:/^(?:ログイン|Sign in)$/u});

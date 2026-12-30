@@ -3,7 +3,7 @@ import{beforeAll,afterAll,it,expect}from'vitest';import{chromium,type Browser}fr
 import{productFactsFixtureHtml}from'./fixtures/bookingProductFactsPage';
 import{readBookingHeaderSnapshot,readBookingCompositeStay,createAnonymousBookingCaptureContext,BOOKING_ADOPTION_V2,bookingOneNightQuoteText,bookingServedTuple,bookingSelectedQuotePartyConflict,validateBookingStayBindingV2}from'../src/services/bookingProductObservability';
 import{BookingUiBlockGuard}from'../src/services/bookingUiBlockGuard';
-import{captureBookingRateCells,deriveBookingRateCell,sealBookingRateCellCapture}from'../src/services/bookingRateCellEvidence';
+import{directionalBookingReceipt,captureBookingRateCells,deriveBookingRateCell,sealBookingRateCellCapture}from'../src/services/bookingRateCellEvidence';
 import{selectedBookingTotalV2}from'../src/services/bookingTwoPersonMarketAdmission';
 import{bookingSemanticTermsV2}from'../src/services/bookingPaymentTerms';
 import{diagnoseBookingFixedProductCapture}from'../src/services/bookingFixedProductDiagnostic';
@@ -12,6 +12,10 @@ const url='https://www.booking.com/hotel/jp/external.ja.html?checkin=2027-01-15&
 async function run(mode:string='normal'){
  const context=await createAnonymousBookingCaptureContext(browser,'synthetic'),page=await context.newPage();let external=0;
  let html=productFactsFixtureHtml(mode==='member'?'member':'normal').replace("aria-label='2027年1月15日(金) — 2027年1月16日(土)'",'').replace('>Dates</button>','><span data-testid="date-display-field-start">1月15日(金)</span> — <span data-testid="date-display-field-end">1月16日(土)</span></button>');
+ if(mode==='modern')html=html.replace("class='hprt-table-cell-price'","class='new-price'").replace("class='prco-wrapper'","data-testid='price-and-discounted-price'");
+ if(mode==='noRole')html=html.replace("class='prco-wrapper'","class='unknown'");
+ if(mode==='mixedOptions')html=html.replace('</select>',"</select><select><option value='0'>0</option><option value='1'>1 (￥22,000)</option></select>");
+ if(mode==='wrongYear')html=productFactsFixtureHtml('normal').replaceAll('2027年','2028年');
  if(mode==='duplicateFullYear')html=productFactsFixtureHtml('normal');
  if(mode==='opaqueTokens'||mode==='quotePartyConflict')html=html.replaceAll('123_456_2_0_0','123_456_3_0_7').replace('人数: 2','最大宿泊人数：大人3名').replace('ツインルーム</a>21㎡','ツインルーム</a>21㎡ 定員3名');
  if(mode==='quotePartyConflict')html=html.replace('1泊 大人2名','1泊 大人3名');
@@ -40,6 +44,26 @@ async function run(mode:string='normal'){
  try{const cap=await captureBookingRateCells(page,{propertySlug:'external',checkin:'2027-01-15',checkout:'2027-01-16',observedAt:'2026-11-01T00:00:00Z',adoptionPolicy:BOOKING_ADOPTION_V2},3,guard);await guard.closeReadOnlyInformationPage();await guard.finishReadOnlyInformation();return{cap,derived:cap.cells.map(c=>deriveBookingRateCell(cap,c)),external,refused:guard.informationRequestRefused,hardStop:guard.hardStop};}
  finally{if(!page.isClosed())await page.close();await guard.finishReadOnlyInformation();guard.dispose();await context.close();}
 }
+it.each(['modern','normal','noRole','mixedOptions','member','wrongYear'])('binds a public directional amount to a single served rate %s',async mode=>{
+ const {cap,external}=await run(mode);expect(external).toBe(1);
+ const receipt=directionalBookingReceipt(cap,20000,cap.cells[0]?.roomName);
+ expect(directionalBookingReceipt(cap,20000,'')).toBeNull();
+ if(mode==='normal')for(const term of ['朝食あり','朝食が含まれます','with breakfast','1泊2食','朝食込み','夕食付き','会員限定','Coupon only','1名あたり']){
+  const cell=cap.cells[0]!,copy=sealBookingRateCellCapture({...cap,cells:[{...cell,policyText:cell.policyText+' '+term}]});
+  expect(directionalBookingReceipt(copy,20000,cell.roomName)).toBeNull();
+ }
+ if(mode==='normal'){
+  const cell=cap.cells[0]!,copy=sealBookingRateCellCapture({...cap,cells:[{...cell,policyText:cell.policyText+' No meals are included'}]});
+  expect(directionalBookingReceipt(copy,20000,cell.roomName)).not.toBeNull();
+  expect(directionalBookingReceipt(copy,20000,cell.roomName,cell.roomName+' '+cell.roomName)).toBeNull();
+  expect(directionalBookingReceipt(copy,20000,cell.roomName.slice(0,-1),cell.roomName)).not.toBeNull();
+ }
+ if(mode==='normal'||mode==='modern')expect(receipt).toMatchObject({captureSha256:cap.captureSha256,primaryAmountJpy:20000,directPriceEligible:false});
+ else expect(receipt).toBeNull();
+ expect(directionalBookingReceipt(cap,21000,cap.cells[0]?.roomName)).toBeNull();
+ expect(directionalBookingReceipt(cap,20000,'別商品')).toBeNull();
+ if(mode==='wrongYear')expect(cap.cells).toHaveLength(0);
+});
 it('v2 uses compound date proof without inventing displayed years or clicking calendar/capacity/tax',async()=>{const x=await run();expect(x.cap.parserVersion).toBe('booking-rate-cell-v5');expect(x.cap.displayedCheckin).toBeNull();expect(x.cap.stayBinding?.yearSource,JSON.stringify(x.cap)).toBe('REQUEST_TUPLE_FINAL_SERVED_URL_AND_VISIBLE_CALENDAR_LABELS');expect(x.cap.cells).toHaveLength(1);expect(x.derived[0]?.tupleAndProductBound).toBe(true);expect(x.external).toBe(1);expect(x.cap.cells[0]?.productFacts?.roomCapacity).toBeNull();});
 it('v2 safely aborts background POST and retains independently checked row',async()=>{const x=await run('post');expect(x.external).toBe(1);expect(x.refused).toBe(true);expect(x.hardStop).toBe(false);expect(x.derived[0]?.tupleAndProductBound).toBe(true);});
 it.each(['capacity3','capacity1'])('capacity remains a recorded auxiliary fact (%s)',async mode=>{const x=await run(mode);expect(x.cap.cells[0]?.productFacts?.passiveMaximumAdults).toBe(mode==='capacity1'?1:3);expect(x.external).toBe(1);});
@@ -77,7 +101,7 @@ it.each(['入湯税は含まれておりません','サービス料を含まな�
 
 it('another rate minimum stay text does not invalidate selected one-night quote',async()=>{const x=await run('unrelatedNight');expect(x.derived[0]?.tupleAndProductBound).toBe(true);});
 
-it('cleanup drains a late abort failure added during owned unroute',async()=>{const ctx:any={on:()=>{},off:()=>{},route:async()=>{},unroute:async()=>{const req:any={method:()=>"POST",resourceType:()=>"fetch",isNavigationRequest:()=>false};const g:any=guard;g.informationRequestSeen(req);void g.informationRoute({request:()=>req,abort:async()=>{await new Promise(r=>setTimeout(r,20));throw Error('synthetic abort failure');}});}};const page:any={on:()=>{},once:()=>{},context:()=>ctx,route:async()=>{},isClosed:()=>true};const guard=new BookingUiBlockGuard(page,undefined,true);await guard.armReadOnlyInformation();await guard.finishReadOnlyInformation();expect(guard.hardStop).toBe(true);expect(guard.stateVerified).toBe(false);expect((guard as any).aborts.size).toBe(0);});
+it('cleanup drains a late abort failure added during owned unroute',async()=>{const ctx:any={browser:()=>null,on:()=>{},off:()=>{},route:async()=>{},unroute:async()=>{const req:any={method:()=>"POST",resourceType:()=>"fetch",isNavigationRequest:()=>false};const g:any=guard;g.informationRequestSeen(req);void g.informationRoute({request:()=>req,abort:async()=>{await new Promise(r=>setTimeout(r,20));throw Error('synthetic abort failure');}});}};const page:any={on:()=>{},once:()=>{},context:()=>ctx,route:async()=>{},isClosed:()=>true};const guard=new BookingUiBlockGuard(page,undefined,true);await guard.armReadOnlyInformation();await guard.finishReadOnlyInformation();expect(guard.hardStop).toBe(true);expect(guard.stateVerified).toBe(false);expect((guard as any).aborts.size).toBe(0);});
 
 it('v2 diagnostics do not reintroduce old exact-capacity or tax-tooltip gates',async()=>{const x=await run();const d=diagnoseBookingFixedProductCapture(x.cap).cells[0]!;expect(d.missingObservedFacts).not.toContain('EXPLICIT_MAXIMUM_ADULTS');expect(d.missingObservedFacts).not.toContain('LOCAL_TAX_PER_ADULT_NIGHT_NOT_PROVED');expect(d.allMandatoryTotalProved).toBe(true);expect(d.priceEligible).toBe(false);});
 

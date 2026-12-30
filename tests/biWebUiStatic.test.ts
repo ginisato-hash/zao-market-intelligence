@@ -1,10 +1,38 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { createHash, webcrypto } from "node:crypto";
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 
 const HTML = readFileSync(resolve(__dirname, "../apps/zmi-bi-web/index.html"), "utf8");
 const JS = readFileSync(resolve(__dirname, "../apps/zmi-bi-web/assets/app.js"), "utf8");
 const CSS = readFileSync(resolve(__dirname, "../apps/zmi-bi-web/assets/app.css"), "utf8");
+
+describe("prices stay separate from inventory", () => {
+  const run = (command: string, rows: unknown[]) => runInNewContext(JS.slice(0, JS.lastIndexOf("\nbindEvents();")) + "\n" + command, { rows });
+  const priced = { canonical_property_name: "HAMMOND", price_confidence: "medium", inventory_confidence: "high",
+    price_confidence_reason: "directional_or_probable_only", median_directional_price: 40000 };
+  const confirmed = { ...priced, price_confidence: "high", price_confidence_reason: "confirmed_two_person_standard_room" };
+  it("does not promote mixed daily prices to the highest confidence in the period", () => {
+    for (const rows of [[priced, confirmed], [confirmed, priced]]) {
+      expect(run("aggregateByProperty(rows)[0].priceConf", rows)).toBe("medium");
+      expect(run("priceConfidenceReasonText(aggregateByProperty(rows)[0])", rows)).toContain("方向");
+    }
+    expect(run("aggregateByProperty(rows)[0].priceConf", [confirmed, { ...priced, median_directional_price: "" }])).toBe("high");
+  });
+  it("requires the quality result for the very same CSV", async () => {
+    const checked = runInNewContext(JS.slice(0, JS.lastIndexOf("\nbindEvents();")) + "\ncheckedPriceRows", { crypto: webcrypto, TextEncoder });
+    const csv = "canonical_property_name,price_confidence\nHAMMOND,medium\n";
+    const as_of = "2026-12-21T08:17:00+09:00";
+    const meta = { generated_at_jst: as_of, display_price_quality: { as_of, csv_sha256: createHash("sha256").update(csv).digest("hex") } };
+    await expect(checked(meta, csv)).resolves.toHaveLength(1);
+    await expect(checked(meta, csv.replace("medium", "high"))).rejects.toThrow(/更新/);
+    await expect(checked({}, csv)).rejects.toThrow(/検証/);
+  });
+  it("the high price filter cannot be satisfied by inventory alone", () => {
+    expect(run('state.confidence = "high"; applyConfidence(rows).length', [priced, confirmed])).toBe(1);
+  });
+});
 
 describe("ZMI BI UI v3 - removed fake/unused controls", () => {
   it("no CSV upload input (fileInput)", () => {

@@ -6,12 +6,13 @@ import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {readBoundedStableFile as bounded} from './boundedStableFile';
 import {isPricingQuoteReservation} from './pricingQuoteReservation';
+import {directionalBookingReceipt,type BookingRateCellCapture} from './bookingRateCellEvidence';
 import {digest} from './marketRowPriceQuality';
 import {analyzeObservedListingRelative,listingPropertyAliases,listingCaptureFinalGuardClear,listingRowFinalGuardFailure,canonicalListingRowSetSha256,type ListingAnalysisPolicy,type ListingCanonicalRow,type ListingAttempt} from './observedListingRelative';
 import type {RmsQuoteRequest} from './rmsQuoteRequest';
 import {captureListingRunReport,readCapturedListingRunReport,type CapturedListingRunReport} from './observedListingReportReceipt';
 import {LISTING_REPORT_FILE_BYTES,LISTING_REPORT_COUNT,consumeListingReportBytes} from './observedListingReportBudget';
-import {analyzeZaoBroadMarketIndex} from './zaoBroadMarketIndex';
+import {analyzeZaoBroadMarketIndex,completeBroadObservation} from './zaoBroadMarketIndex';
 export interface ListingQuarantineRef {path:string;rawSha256:string;entriesKey:'entries'|'unknownRows'}
 const rawSha=(b:Buffer)=>createHash('sha256').update(b).digest('hex');
 const projection=String.raw`import sys,json,sqlite3,pathlib,datetime,os,hashlib
@@ -60,7 +61,34 @@ export function captureObservedListingCanonicalInput(i:{root:string;dbPath:strin
  const report=(slot:string)=>{if(cache.has(slot))return cache.get(slot);if(cache.size>=LISTING_REPORT_COUNT)throw Error('LISTING_REPORT_BUDGET');const path=join(i.root,'.data/reports/automation','auto_runner_market_refresh_rotating_'+slot+'.json');if(!existsSync(path)){cache.set(slot,null);return null;}const b=read(path,LISTING_REPORT_FILE_BYTES),d=JSON.parse(b.toString());if(d.run_id!=='auto_runner_market_refresh_rotating_'+slot||d.dry_run!==false||!['rotating_market_refresh_success','rotating_market_refresh_partial_success'].includes(d.decision)){cache.set(slot,null);return null;}const receipt=captureListingRunReport({runId:d.run_id,rawSha256:rawSha(b),rawJson:b.toString()}),saved=readCapturedListingRunReport(receipt);reportBytes=consumeListingReportBytes(reportBytes,saved.retainedBytes);reports.push(receipt);cache.set(slot,saved.report);return saved.report;};
  // Bind every claimed normal-run row, including previous observations outside the 48h attempt window.
  for(const r of rows){const slot=/\/auto-runner-market-refresh-rotating\/(\d{8}_\d{6})\//u.exec(r.raw.debug_artifact_path??'')?.[1];if(slot)report(slot);}
- const outcomes=new Map(reports.map(r=>[r.runId,readCapturedListingRunReport(r).report]));
+ // A summary alone cannot admit a row. Resolve the immutable sidecar under
+ // the normal run directory, never a path supplied by a report.
+ const captures=new Map<string,string>();
+ const outcomes=new Map(reports.map(r=>{
+  const d=readCapturedListingRunReport(r).report,slot=r.runId.slice('auto_runner_market_refresh_rotating_'.length);
+  const source=d.rate_cell_evidence?.captures;
+  if(!Array.isArray(source))return [r.runId,d] as const;
+  const checked=source.map((c:any)=>{
+   if(!c?.directionalRow)return c;
+   if(/^\d{8}_\d{6}$/u.test(slot)&&/^[A-Za-z0-9_-]{1,160}$/u.test(c.propertySlug)&&/^\d{4}-\d{2}-\d{2}$/u.test(c.stayDate))try{
+    const path=join(i.root,'.data/debug/auto-runner-market-refresh-rotating',slot,'booking',c.propertySlug+'_'+c.stayDate,'selected_rate_cells_v1.json');
+    if(realpathSync(path)!==path)throw Error('LISTING_CAPTURE_ALIAS');
+    const bytes=bounded(path,256*1024);
+    reportBytes=consumeListingReportBytes(reportBytes,bytes.length);
+    if(rawSha(bytes)!==c.rawSha256)throw Error('LISTING_CAPTURE_CHANGED');
+    const cap=JSON.parse(bytes.toString()) as BookingRateCellCapture;
+    if(cap.cells.length!==c.cells||cap.captureSha256!==c.captureSha256)throw Error('LISTING_CAPTURE_INCONSISTENT');
+    if(!(Date.parse(d.generated_at_jst)<=Date.parse(cap.observedAt)&&Date.parse(cap.observedAt)<=Date.parse(c.completedAt)))throw Error('LISTING_CAPTURE_TIME');
+    const match=directionalBookingReceipt(cap,c.previewRowPolicyDiagnostics?.primaryAmountJpy,
+     c.directionalRow.previewRoom,c.directionalRow.cardRoom??undefined);
+    if(match&&digest(match)===digest(c.directionalRow)){
+     captures.set(path,c.rawSha256);return c;
+    }
+   }catch(error){if(error instanceof Error&&error.message==='LISTING_REPORT_TOTAL_BUDGET')throw error;}
+   return {...c,directionalRow:null};
+  });
+  return [r.runId,{...d,rate_cell_evidence:{...d.rate_cell_evidence,captures:checked}}] as const;
+ }));
  for(const r of rows){const reason=listingRowFinalGuardFailure(r,outcomes,Date.parse(i.asOf));if(reason&&r.quarantineReason===null)r.quarantineReason=reason;}
  const rowRefs=rows.map(r=>({rowId:r.rowId,rowHash:r.rowHash,rawRecordSha256:digest(r.raw),quarantineReason:r.quarantineReason})).sort((a,b)=>a.rowId<b.rowId?-1:a.rowId>b.rowId?1:0);
  const day=(at:number)=>new Date(at+9*3600000).toISOString().slice(0,10);
@@ -77,7 +105,9 @@ export function captureObservedListingCanonicalInput(i:{root:string;dbPath:strin
  captureAttempts(first,last);
  const producerCodeSha256s=[...new Set(i.producerCodeSha256s)].sort(),snapshot={schema:'OBSERVED_LISTING_CANONICAL_INPUT_MANIFEST_V1' as const,asOf:i.asOf,requestSha256:i.request.requestSha256,normalRun:i.normalRun??null,targetDates,sourceDbPath:i.dbPath,sourceStamp:doc.sourceStamp,canonicalRowSetSha256:canonicalListingRowSetSha256(rows),rowRefs,attemptSetSha256:digest(attempts),attempts,propertyAliases:listingPropertyAliases(rows),attemptCoverage:{from:coverageFrom,through:last,missingAttemptFiles},producerCodeSha256s,producerSetSha256:digest(producerCodeSha256s),sourceFiles,canonicalRows:rows.length};
  const sourceSnapshotSha256=digest(snapshot),artifact=analyzeObservedListingRelative({rows,attempts,reports,sourceSnapshot:snapshot,targetDates,asOf:i.asOf,policy:i.policy,sourceSnapshotSha256,baselineBundleSha256:i.request.source.bundleSha256});
- const assertUnchanged=()=>{if(realpathSync(i.dbPath)!==i.dbPath||['-wal','-shm','-journal'].some(s=>existsSync(i.dbPath+s))||missingAttemptFiles.some(p=>existsSync(p)))throw Error('LISTING_SOURCE_OR_SIDECAR_CHANGED');const s=statSync(i.dbPath,{bigint:true});if([s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].join(':')!==doc.sourceStamp||sourceFiles.some(f=>rawSha(bounded(f.path,2*1024*1024))!==f.sha256))throw Error('LISTING_CANONICAL_CHANGED');};
+ const assertUnchanged=()=>{
+  for(const [path,hash] of captures)if(realpathSync(path)!==path||rawSha(bounded(path,256*1024))!==hash)throw Error('LISTING_CAPTURE_CHANGED');
+  if(realpathSync(i.dbPath)!==i.dbPath||['-wal','-shm','-journal'].some(s=>existsSync(i.dbPath+s))||missingAttemptFiles.some(p=>existsSync(p)))throw Error('LISTING_SOURCE_OR_SIDECAR_CHANGED');const s=statSync(i.dbPath,{bigint:true});if([s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs].join(':')!==doc.sourceStamp||sourceFiles.some(f=>rawSha(bounded(f.path,2*1024*1024))!==f.sha256))throw Error('LISTING_CANONICAL_CHANGED');};
  const broadIndexResearch=researchAsOfs.map(asOf=>analyzeZaoBroadMarketIndex({rows,attempts,reports:outcomes,
   sourceSnapshot:snapshot,sourceSnapshotSha256,baselineBundleSha256:i.request.source.bundleSha256,policy:i.policy,asOf}));
  let broadIndex=null;
@@ -103,5 +133,6 @@ export function captureObservedListingCanonicalInput(i:{root:string;dbPath:strin
   return {asOf,artifactSha256:relative.artifactSha256,days:relative.days.map(d=>({stayDate:d.stayDate,status:d.status,
    relativeIndex:d.relativeIndex,commonProperties:d.commonProperties,influenceAttenuation:d.influenceAttenuation}))};
  });
- assertUnchanged();return {artifact,manifest:{...snapshot,sourceSnapshotSha256},broadIndex,broadIndexResearch,relativeResearch,assertUnchanged};
+ const acquisitionRows=new Set(rows.filter(r=>!r.quarantineReason&&completeBroadObservation(r.raw,outcomes)).map(r=>r.rowId));
+ assertUnchanged();return {artifact,acquisitionRows,manifest:{...snapshot,sourceSnapshotSha256},broadIndex,broadIndexResearch,relativeResearch,assertUnchanged};
 }

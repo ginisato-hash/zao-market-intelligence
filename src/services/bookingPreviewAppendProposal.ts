@@ -13,6 +13,7 @@ import {
   type HistoryRow
 } from "./localHistorySchemaDesign";
 import { type PreviewRow } from "./autoRunnerBookingPreview";
+import { collectionDay, isFutureStay, isCivilDate } from "./collectionStayDate";
 import { roomBasisDpExclusionReason } from "./roomBasisClassification";
 
 export type BookingPreviewAppendDecision =
@@ -151,8 +152,14 @@ export function manualReviewReasons(row: PreviewRow): string[] {
 }
 
 export function isDirectionalAppendable(row: PreviewRow): boolean {
+  const at = Date.parse(row.collected_at_jst);
   return (
     manualReviewReasons(row).length === 0 &&
+    Number.isFinite(at) && isFutureStay(row.checkin, collectionDay(at)) && isCivilDate(row.checkout) &&
+    Date.parse(row.checkout) - Date.parse(row.checkin) === 86_400_000 &&
+    row.availability_status === "available_price_basis" &&
+    row.basis_confidence === "directional_candidate_basis" &&
+    Number.isSafeInteger(row.primary_price_numeric) && (row.primary_price_numeric ?? 0) > 0 &&
     row.source === "booking" &&
     row.classification === "directional" &&
     row.dp_usage === "directional_only" &&
@@ -243,7 +250,15 @@ export function buildProposedHistoryRow(input: {
   // context, encode the room basis into the existing v1 columns so BI can count
   // confirmed two-person standard rooms and exclude wrong/unknown room types.
   // Rows WITHOUT room context (legacy/proposal replays) keep the old behavior.
-  const marker = deriveRoomBasisMarker(input.row);
+  const room = deriveRoomBasisMarker(input.row);
+  // Room classification cannot grant a price to a failed or audit-only observation.
+  // Apply before hashing so the append, mirror and downstream reader agree.
+  const marker = !room.isPriceUsableForDpDirectional || isDirectionalAppendable(input.row) ? room : {
+    ...room, isPriceUsableForDpDirectional: false, isPriceExcludedFromDp: true,
+    sourceClassification: "booking_price_observation_excluded",
+    basisNote: "no admissible price for this stay",
+    dpExclusionReason: "price_observation_unverified"
+  };
   const sourceClassification = marker.sourceClassification;
   const rowId = buildRowId({
     collectedDateJst,

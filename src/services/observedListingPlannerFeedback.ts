@@ -10,13 +10,13 @@ import {OBSERVED_LISTING_RELATIVE_V1,type analyzeObservedListingRelative} from '
 import type {RmsQuoteRequest} from './rmsQuoteRequest';
 import type {UsefulQuoteState} from './usefulQuoteRefreshPlanner';
 
-export function listingPlannerStates(artifact:ReturnType<typeof analyzeObservedListingRelative>):UsefulQuoteState[]{
+export function listingPlannerStates(artifact:ReturnType<typeof analyzeObservedListingRelative>,acquired?:ReadonlySet<string>):UsefulQuoteState[]{
  return artifact.days.flatMap(d=>d.pairDiagnostics.map(p=>{
-  const usable=p.currentUsable&&p.normalTerminalVerified;
+  const usable=p.currentUsable&&p.normalTerminalVerified&&(!acquired||acquired.has(p.currentRowId));
   return {source:'booking' as const,propertySlug:p.propertyId,stayDate:p.stayDate,
    lastAttemptAt:p.latestAttemptAt&&Date.parse(p.latestAttemptAt)>Date.parse(p.observedAt)?p.latestAttemptAt:p.observedAt,
    lastUsableAt:usable?p.observedAt:null,usableBasisVersion:usable?OBSERVED_LISTING_RELATIVE_V1:null,retryAfter:null,
-   comparisonRequired:usable&&!p.pairAdopted};
+   comparisonRequired:usable&&(!p.pairAdopted||!!acquired&&(!p.previousRowId||!acquired.has(p.previousRowId)))};
  }));
 }
 export function readObservedListingPlannerFeedback(env:Record<string,string|undefined>,i:{now:string;request:RmsQuoteRequest}){
@@ -30,7 +30,7 @@ export function readObservedListingPlannerFeedback(env:Record<string,string|unde
   const producer=assertAcceptedTwoPersonProducer({...env,ZMI_2P_ACCEPTED_PRODUCER_DIGEST:env['ZMI_OBSERVED_LISTING_ACCEPTED_PRODUCER_DIGEST']});
   if(!cfg.acceptedProducerCodes.includes(producer.codeSha256))throw Error('LISTING_PRODUCER_NOT_ACCEPTED');
   const root=realpathSync(process.cwd()),captured=captureObservedListingCanonicalInput({root,dbPath:join(root,'.data/zao-market-intelligence.sqlite'),request:i.request,asOf:i.now,policy:cfg.policy,producerCodeSha256s:[producer.codeSha256],quarantine:cfg.quarantine});
-  const states=listingPlannerStates(captured.artifact);
+  const states=listingPlannerStates(captured.artifact,captured.acquisitionRows);
   captured.assertUnchanged();if(!bounded(path,65536).equals(raw))throw Error('LISTING_CONFIG_CHANGED');
   return {states,minProperties,diagnostics:{schema:'OBSERVED_LISTING_PLANNER_FEEDBACK_V1',status:'CANONICAL_OBSERVATIONS_BOUND',reason:'CANONICAL_ROW_FINAL_TERMINAL_AND_ATTEMPT_WATERMARK',basisVersion:OBSERVED_LISTING_RELATIVE_V1,asOf:i.now,requestSha256:i.request.requestSha256,canonicalRowSetSha256:captured.manifest.canonicalRowSetSha256,sourceSnapshotSha256:captured.manifest.sourceSnapshotSha256,canonicalRows:captured.manifest.canonicalRows,analysisDates:captured.manifest.targetDates.length,usableObservations:states.filter(s=>s.lastUsableAt!==null).length,comparisonRevisits:states.filter(s=>s.comparisonRequired).length,priceAuthority:false}};
  }catch{

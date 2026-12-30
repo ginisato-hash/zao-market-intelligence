@@ -205,7 +205,9 @@ async function collectBookingObservations(input: {
         };
         const observationId = buildObservationId({ ...partial, collectorRunId: input.runId });
         const observationHash = buildObservationHash(partial);
-        const sourceQuality: ObservationSourceQuality = domRow.roomBasis === "confirmed_two_person_standard_room" ? "HIGH" : signals.primaryRoomName !== "" ? "MEDIUM" : "LOW";
+        // A card without a stable product ID is display evidence only. Booking
+        // currently supplies no independent rate-plan identity on this route.
+        const sourceQuality: ObservationSourceQuality = roomProductKey && availability === "AVAILABLE" ? "MEDIUM" : "LOW";
 
         rows.push({
           observationId,
