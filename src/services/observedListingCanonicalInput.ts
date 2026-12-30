@@ -15,9 +15,18 @@ import {LISTING_REPORT_FILE_BYTES,LISTING_REPORT_COUNT,consumeListingReportBytes
 import {analyzeZaoBroadMarketIndex,completeBroadObservation} from './zaoBroadMarketIndex';
 export interface ListingQuarantineRef {path:string;rawSha256:string;entriesKey:'entries'|'unknownRows'}
 const rawSha=(b:Buffer)=>createHash('sha256').update(b).digest('hex');
+// Physical size of the one canonical market DB. This is not a RAM or row budget.
+// Bind the warning to the same file stamp as the publication, never to a new stat.
+const marketDbMaxBytes=1024**3;
+export function marketDbCapacity(bytes:number){
+ if(!Number.isSafeInteger(bytes)||bytes<0)throw Error('LISTING_MARKET_DB_SIZE');
+ const remainingBytes=marketDbMaxBytes-bytes;
+ return {bytes,limitBytes:marketDbMaxBytes,remainingBytes,
+  status:remainingBytes<0?'OVER_LIMIT':remainingBytes<=marketDbMaxBytes/10?'CRITICAL':remainingBytes<=marketDbMaxBytes/4?'WARNING':'OK'};
+}
 const projection=String.raw`import sys,json,sqlite3,pathlib,datetime,os,hashlib
 q=json.load(sys.stdin);p=pathlib.Path(q['dbPath'])
-assert p.resolve(strict=True)==p and p.is_file() and p.stat().st_size<=512*1024*1024
+assert p.resolve(strict=True)==p and p.is_file() and p.stat().st_size<=${marketDbMaxBytes}
 def stamp():
  s=p.stat();return ':'.join(str(x) for x in [s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns])
 def sidecars():return any(pathlib.Path(str(p)+s).exists() for s in ['-wal','-shm','-journal'])
@@ -52,7 +61,8 @@ export function captureObservedListingCanonicalInput(i:{root:string;dbPath:strin
  const ages=researchAsOfs.map(t=>(captureAt-Date.parse(t))/3600000);
  if(researchAsOfs.length>8||researchAsOfs.length&&targetDates.length>90||ages.some(h=>!Number.isFinite(h)||h<0||h>24))throw Error('LISTING_RESEARCH_SCOPE_OR_TIME');
  const lookbackHours=i.policy.maxComparisonAgeHours+Math.max(0,...ages);
- const doc=JSON.parse(execFileSync('python3',['-c',projection],{input:JSON.stringify({...i,dates:targetDates,lookbackHours}),encoding:'utf8',maxBuffer:32*1024*1024,timeout:30000,stdio:['pipe','pipe','pipe']}));
+ if(statSync(i.dbPath).size>marketDbMaxBytes)throw Error('LISTING_MARKET_DB_SIZE');
+ const doc=JSON.parse(execFileSync('/usr/bin/python3',['-I','-B','-c',projection],{input:JSON.stringify({...i,dates:targetDates,lookbackHours}),encoding:'utf8',maxBuffer:32*1024*1024,timeout:30000,stdio:['pipe','pipe','pipe']}));
  if(doc.kind!=='OBSERVED_LISTING_CANONICAL_RAM_PROJECTION_V1')throw Error('LISTING_PROJECTION_KIND');
  const sourceFiles:{path:string;sha256:string}[]=i.quarantine.map(q=>({path:q.path,sha256:q.rawSha256})),missingAttemptFiles:string[]=[],reports:CapturedListingRunReport[]=[],cache=new Map<string,any>();let reportBytes=0;
  const read=(path:string,max:number)=>{if(realpathSync(path)!==path)throw Error('LISTING_SOURCE_ALIAS');const a=statSync(path,{bigint:true}),b=bounded(path,max),z=statSync(path,{bigint:true});if([a.dev,a.ino,a.size,a.mtimeNs,a.ctimeNs].some((x,n)=>x!==[z.dev,z.ino,z.size,z.mtimeNs,z.ctimeNs][n]))throw Error('LISTING_SOURCE_CHANGED');sourceFiles.push({path,sha256:rawSha(b)});return b;};
@@ -134,5 +144,5 @@ export function captureObservedListingCanonicalInput(i:{root:string;dbPath:strin
    relativeIndex:d.relativeIndex,commonProperties:d.commonProperties,influenceAttenuation:d.influenceAttenuation}))};
  });
  const acquisitionRows=new Set(rows.filter(r=>!r.quarantineReason&&completeBroadObservation(r.raw,outcomes)).map(r=>r.rowId));
- assertUnchanged();return {artifact,acquisitionRows,manifest:{...snapshot,sourceSnapshotSha256},broadIndex,broadIndexResearch,relativeResearch,assertUnchanged};
+ assertUnchanged();return {artifact,acquisitionRows,marketDbCapacity:marketDbCapacity(Number(doc.sourceStamp.split(':')[2])),manifest:{...snapshot,sourceSnapshotSha256},broadIndex,broadIndexResearch,relativeResearch,assertUnchanged};
 }
