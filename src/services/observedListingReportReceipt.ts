@@ -13,7 +13,7 @@ function capture(c:any){
  const p=pick(c,['propertySlug','stayDate','attemptedNetwork','completedAt','pageFinalBlockStateVerified','informationFailureCode','pageFinalBlockReason','blockReason']);
  // Retain the acquisition facts separately from the browser shutdown receipt.
  Object.assign(p,pick(c,['httpStatus','status','blockStateVerified','initialLoadHandoffVerified','cells','captureSha256','rawSha256']));
- if(object(c.directionalRow))p.directionalRow=pick(c.directionalRow,['schema','captureSha256','propertySlug','checkin','checkout','primaryAmountJpy','rowSha256','directPriceEligible']);
+ if(object(c.directionalRow))p.directionalRow=pick(c.directionalRow,['schema','captureSha256','propertySlug','checkin','checkout','primaryAmountJpy','rowSha256','directPriceEligible','previewRoom','cardRoom']);
  if(Array.isArray(c.problems))p.problems=c.problems.length===0?[]:['INCOMPLETE'];
  if(object(c.currentDocumentHttpProof))p.currentDocumentHttpProof=pick(c.currentDocumentHttpProof,['schema','status','responseStatus']);
  if(object(c.initialLoadReadiness))p.initialLoadReadiness=pick(c.initialLoadReadiness,['status','pendingRequests']);

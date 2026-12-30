@@ -91,17 +91,20 @@ export function directionalBookingReceipt(cap:BookingRateCellCapture,amount:numb
   const cell=matches[0]!,derived=deriveBookingRateCell(cap,cell);
   const facts=readBookingProductFacts(cap,cell,derived);
   const label=normalize(cell.roomName),window=normalize(card??'');
-  const sameRoom=!!room?.trim()&&!!label&&(normalize(room)===label||
-    (label.includes(normalize(room))&&window.split(label).length===2&&cap.cells.every(c=>
-      c.roomName===cell.roomName||!window.includes(normalize(c.roomName)))));
+  const previewRoom=normalize(room??'');
+  const mentioned=[...new Set(cap.cells.map(c=>normalize(c.roomName)).filter(n=>n&&window.includes(n)))];
+  if(!previewRoom||!label||previewRoom.length>240||label.length>240||
+    mentioned.some(n=>n!==label)||window.split(label).length>2)return null;
+  const cardRoom=mentioned.length===1?label:null;
+  const sameRoom=previewRoom===label||(label.includes(previewRoom)&&cardRoom===label);
   const terms=normalize([cell.priceText,cell.conditionsText,cell.policyText??''].join(' '));
   if(derived.reasons.some(r=>!['MEAL_UNKNOWN','CANCELLATION_UNKNOWN','TAX_BASIS_UNKNOWN'].includes(r))||
      !facts.publicPriceProved||facts.maximumAdults===1||!cell.priceText.trim()||!cell.priceRoleText?.trim()||
-     !sameRoom||/(?:朝食|夕食|食事|二食|2食).{0,5}(?:付|込|含まれていま[すし])|(?:breakfast|dinner|meal[s]?) (?:is |are )?included|half.board|full.board/iu.test(terms)||
+     !sameRoom||/(?:朝食|夕食|食事|二食|2食).{0,5}(?:付|込|あり|有り?|含まれ(?:ていま[すし]|ます|る))|[一1]泊[二2]食|夕朝食|会席|御膳|ビュッフェ|バイキング|\bwith (?:breakfast|dinner)|\b(?:breakfast|dinner|meals?) (?:is |are )?included|half.board|full.board/iu.test(terms.replace(/\bno meals? (?:are |is )?included\b/giu,''))||
      /Genius|会員限定|ログイン(?:が必要|して)|member.only|sign.in.to|クーポン|coupon|per person|1名あたり|一人あたり/iu.test(terms))return null;
   return {schema:'BOOKING_DIRECTIONAL_ROW_V1' as const,captureSha256:cap.captureSha256,propertySlug:cap.propertySlug,
     checkin:cap.request.checkin,checkout:cap.request.checkout,primaryAmountJpy:amount,
-    rowSha256:createHash('sha256').update(canonicalJson(cell)).digest('hex'),directPriceEligible:false as const};
+    previewRoom,cardRoom,rowSha256:createHash('sha256').update(canonicalJson(cell)).digest('hex'),directPriceEligible:false as const};
 }
 /** Only an explicit selected-row label and a per-person/per-night amount establish local-tax treatment. */
 export function deriveLocalTaxDetail(rows:BookingRateCell['taxDetails']){

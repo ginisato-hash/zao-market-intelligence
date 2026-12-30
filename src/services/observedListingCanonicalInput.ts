@@ -78,8 +78,9 @@ export function captureObservedListingCanonicalInput(i:{root:string;dbPath:strin
     if(rawSha(bytes)!==c.rawSha256)throw Error('LISTING_CAPTURE_CHANGED');
     const cap=JSON.parse(bytes.toString()) as BookingRateCellCapture;
     if(cap.cells.length!==c.cells||cap.captureSha256!==c.captureSha256)throw Error('LISTING_CAPTURE_INCONSISTENT');
-    const cell=cap.cells.find(x=>digest(x)===c.directionalRow.rowSha256);
-    const match=cell&&directionalBookingReceipt(cap,c.previewRowPolicyDiagnostics?.primaryAmountJpy,cell.roomName);
+    if(!(Date.parse(d.generated_at_jst)<=Date.parse(cap.observedAt)&&Date.parse(cap.observedAt)<=Date.parse(c.completedAt)))throw Error('LISTING_CAPTURE_TIME');
+    const match=directionalBookingReceipt(cap,c.previewRowPolicyDiagnostics?.primaryAmountJpy,
+     c.directionalRow.previewRoom,c.directionalRow.cardRoom??undefined);
     if(match&&digest(match)===digest(c.directionalRow)){
      captures.set(path,c.rawSha256);return c;
     }

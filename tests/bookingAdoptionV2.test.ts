@@ -48,9 +48,15 @@ it.each(['modern','normal','noRole','mixedOptions','member','wrongYear'])('binds
  const {cap,external}=await run(mode);expect(external).toBe(1);
  const receipt=directionalBookingReceipt(cap,20000,cap.cells[0]?.roomName);
  expect(directionalBookingReceipt(cap,20000,'')).toBeNull();
- if(mode==='normal')for(const term of ['朝食込み','夕食付き','会員限定','Coupon only','1名あたり']){
+ if(mode==='normal')for(const term of ['朝食あり','朝食が含まれます','with breakfast','1泊2食','朝食込み','夕食付き','会員限定','Coupon only','1名あたり']){
   const cell=cap.cells[0]!,copy=sealBookingRateCellCapture({...cap,cells:[{...cell,policyText:cell.policyText+' '+term}]});
   expect(directionalBookingReceipt(copy,20000,cell.roomName)).toBeNull();
+ }
+ if(mode==='normal'){
+  const cell=cap.cells[0]!,copy=sealBookingRateCellCapture({...cap,cells:[{...cell,policyText:cell.policyText+' No meals are included'}]});
+  expect(directionalBookingReceipt(copy,20000,cell.roomName)).not.toBeNull();
+  expect(directionalBookingReceipt(copy,20000,cell.roomName,cell.roomName+' '+cell.roomName)).toBeNull();
+  expect(directionalBookingReceipt(copy,20000,cell.roomName.slice(0,-1),cell.roomName)).not.toBeNull();
  }
  if(mode==='normal'||mode==='modern')expect(receipt).toMatchObject({captureSha256:cap.captureSha256,primaryAmountJpy:20000,directPriceEligible:false});
  else expect(receipt).toBeNull();
