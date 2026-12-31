@@ -13,6 +13,8 @@ async function owned(){
  const receiver=http.createServer((req,res)=>{
   const path=req.url??'';let body='owned',type='text/html';
   if(path==='/main'){hits.document++;body=`<html><body>owned<iframe src="http://frame.prepared.test:${port}/frame"></iframe><script>window.w=new Worker('/worker');window.ready=new Promise(r=>w.onmessage=r);window.baseline=fetch('/baseline',{method:'POST'}).then(r=>r.text());</script></body></html>`;}
+  else if(path==='/delayed'){hits.document++;body=`<body>owned<script>for(let i=0;i<3;i++)void fetch('/slow',{method:'POST'});document.title='started'</script></body>`;}
+  else if(path==='/slow'){hits.baseline++;setTimeout(()=>{res.writeHead(200);res.end('done');},6200);return;}
   else if(path==='/worker'){type='text/javascript';body=`postMessage('ready');onmessage=()=>fetch('/information-worker',{method:'POST'}).catch(()=>{});`;}
   else if(path==='/baseline'){hits.baseline++;setTimeout(()=>{res.writeHead(200,{'Content-Type':'text/plain'});res.end('settled');},40);return;}
   else if(path.startsWith('/information'))hits.information++;
@@ -24,9 +26,42 @@ async function owned(){
  let browser:Awaited<ReturnType<typeof launchOwnedBookingBrowser>>;
  try{browser=await launchOwnedBookingBrowser();}catch(error){await new Promise<void>(r=>receiver.close(()=>r()));throw error;}finally{launch.mockRestore();}
  const context=await createAnonymousBookingCaptureContext(browser,'OwnedPrepared/1'),page=await context.newPage(),initial=observeBookingInitialLoad(page),guard=new BookingUiBlockGuard(page,initial,true);
- return {hits,context,page,guard,browser,server,url:`http://root.prepared.test:${port}/main`,async close(){initial.dispose();if(!ownedBookingBrowserStatus(browser).terminationStarted)await terminateOwnedBookingBrowser(browser).catch(()=>{});await new Promise<void>(r=>receiver.close(()=>r()));}};
+ return {hits,context,page,guard,browser,server,initial,url:`http://root.prepared.test:${port}/main`,async close(){initial.dispose();if(!ownedBookingBrowserStatus(browser).terminationStarted)await terminateOwnedBookingBrowser(browser).catch(()=>{});await new Promise<void>(r=>receiver.close(()=>r()));}};
 }
 
+it('a second page during the passive wait stops the owned capture before handoff',async()=>{
+ const f=await owned();try{
+  await f.guard.prepareInformationRoutesBeforeNavigation();
+  f.initial.beginNavigation(35_000);
+  await f.page.goto(new URL('/delayed',f.url).href,{waitUntil:'load',timeout:35_000});
+  await f.page.waitForFunction(()=>document.title==='started');
+  const arm=expect(f.guard.armReadOnlyInformation()).rejects.toThrow();
+  await f.context.newPage().catch(()=>undefined);
+  await arm;
+  expect(f.guard.informationFailureCode).toBe('UNEXPECTED_PAGE');
+  expect(f.guard.initialLoadHandoffVerified).not.toBe(true);
+  expect(f.hits.information).toBe(0);
+  await f.guard.closeReadOnlyInformationPage();await f.guard.finishReadOnlyInformation();
+  expect(ownedBookingBrowserStatus(f.browser).processExited).toBe(true);
+ }finally{await f.close();}
+},15000);
+it('waits for the three original delayed POSTs without reopening them or spending the final 5s guard',async()=>{
+ const f=await owned();try{
+  await f.guard.prepareInformationRoutesBeforeNavigation();
+  f.initial.beginNavigation(35_000);
+  await f.page.goto(new URL('/delayed',f.url).href,{waitUntil:'load',timeout:35_000});
+  await f.page.waitForFunction(()=>document.title==='started');
+  await f.guard.armReadOnlyInformation();
+  expect(f.hits).toEqual({baseline:3,document:1,information:0});
+  expect(f.guard.initialLoadReadiness).toMatchObject({status:'QUIET_BEFORE_INFORMATION',quietWindowMs:500,maxWaitMs:5000,pendingRequests:0,
+   initialDiagnostics:{drain:{pendingAtStart:3,pendingAtEnd:0}}});
+  expect(f.guard.initialLoadHandoffVerified).toBe(true);
+  await f.page.evaluate(()=>fetch('/information',{method:'POST'}).catch(()=>{}));
+  await f.guard.closeReadOnlyInformationPage();await f.guard.finishReadOnlyInformation();
+  expect(f.hits).toEqual({baseline:3,document:1,information:0});
+  expect(f.guard.informationDeniedRequest?.abortOutcome).toBe('SUCCEEDED');
+ }finally{await f.close();}
+},20000);
 it('prepares both routes before sole goto, settles the original POST, then aborts main/OOPIF/worker HTTP with no receiving-server arrival',async()=>{
  const f=await owned();try{
   await f.guard.prepareInformationRoutesBeforeNavigation();expect(f.hits.document).toBe(0);

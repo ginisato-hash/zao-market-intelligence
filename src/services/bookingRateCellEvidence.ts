@@ -160,9 +160,59 @@ export async function captureBookingRateCells(page:Page,input:{propertySlug:stri
     if(!v2&&!passive)problems.push(...passiveDenials);
     if((!v2&&!passive)||(passive&&(passive.stay.checkin!==input.checkin||passive.stay.checkout!==input.checkout))){problems.push('PASSIVE_STAY_HEADER_UNPROVEN_NO_INTERACTION');throw Error('PASSIVE_STAY_HEADER_UNPROVEN');}
     if(passive){passiveHeader=passive.header;displayedCheckin=passive.stay.checkin;displayedCheckout=passive.stay.checkout;displayedParty=passive.party;}
+    if(v2&&passiveHeader){
+      // Only the party control describes selected rooms. Availability text
+      // elsewhere on the page may count unsold rooms instead.
+      const visible=passiveHeader.partyText.normalize('NFKC');
+      if(bookingSelectedQuotePartyConflict(visible)||[...visible.matchAll(/(\d+)\s*(?:部屋|室|rooms?\b)/giu)].some(m=>Number(m[1])!==1)){
+        problems.push('VISIBLE_PARTY_CONFLICT_NO_INTERACTION');
+        throw Error('VISIBLE_PARTY_CONFLICT');
+      }
+    }
     await requireClear();
     if(canonicalJson(await readBookingHeaderSnapshot(page))!==canonicalJson(passiveHeader))throw Error('PASSIVE_STAY_CHANGED_BEFORE_INFORMATION');
   }
+  // Passive snapshots stay in memory. Discovery and fixed-product capture
+  // must select the same rows, in the same order, across the network wait.
+  const selectRates=async()=>{
+    const rows=await page.locator('#hprt-table tr[data-block-id]').evaluateAll(es=>{
+      const visible=es.filter(e=>e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0),clipped=visible.slice(0,200),names=new Map<string,{name:string;text:string}>();
+      for(const e of clipped){const a=e.querySelector('[id^="room_type_id_"]');if(a){const id=a.id.slice('room_type_id_'.length);names.set(id,{name:(a as HTMLElement).innerText.slice(0,4001),text:((a.closest('th') as HTMLElement|null)?.innerText??'').slice(0,4001)});}}
+      // Keep this serialized browser callback self-contained: tsx injects a Node-only __name helper for named locals.
+      return {overflow:visible.length>200,rows:clipped.map(e=>{const blockId=(e.getAttribute('data-block-id')??'').slice(0,200),id=blockId.split('_')[0]??'',room=names.get(id);
+        const btn=e.querySelector('.hprt-table-cell-conditions button[aria-controls]');
+        return {blockId,roomName:room?.name??'',roomText:room?.text??'',occupancyText:((e.querySelector('.hprt-table-cell-occupancy') as HTMLElement|null)?.innerText??'').slice(0,4001),priceText:((e.querySelector('.hprt-table-cell-price') as HTMLElement|null)?.innerText??'').slice(0,4001),conditionsText:((e.querySelector('.hprt-table-cell-conditions') as HTMLElement|null)?.innerText??'').slice(0,4001),
+          priceRoleText:((e.querySelector('.hprt-table-cell-price .prco-wrapper') as HTMLElement|null)?.innerText??'').slice(0,4001),
+          taxDetails:Array.from(e.querySelectorAll('.hprt-table-cell-price .hptr-taxinfo-block')).filter(t=>t.getBoundingClientRect().width>0&&t.getBoundingClientRect().height>0).slice(0,6).map(t=>{
+            const label=((t.querySelector('.hptr-taxinfo-label') as HTMLElement|null)?.innerText??'').trim(),all=(t as HTMLElement).innerText.trim();
+            return {label:label.slice(0,51),details:(all.startsWith(label)&&label!==''?all.slice(label.length).trim():'').slice(0,1001)};
+          }),
+          oneRoomOptionEnabled:Array.from(e.querySelectorAll('select option')).some(x=>(x as HTMLOptionElement).value==='1'&&!(x as HTMLOptionElement).disabled&&(x.closest('select') as HTMLSelectElement|null)?.disabled===false&&(x.closest('select')?.getBoundingClientRect().width??0)>0&&(x.closest('select')?.getBoundingClientRect().height??0)>0&&x.closest('select')?.getAttribute('aria-disabled')!=='true'&&!(x.closest('optgroup') as HTMLOptGroupElement|null)?.disabled),
+          oneRoomOptionText:(Array.from(e.querySelectorAll('select option')).find(x=>(x as HTMLOptionElement).value==='1')?.textContent??'').slice(0,4001),policyControlId:btn?.getAttribute('aria-controls')?.slice(0,200)??null};})};
+    });
+    // Keep distinct room/rate products; explicit refundable and non-refundable rows remain separate.
+    const discovered=detailed&&fixedProducts===undefined?rankBookingDiscoveryRows(rows.rows):rows.rows;
+    const selected=discovered.filter(r=>(v2?bookingOpaqueRateId(r.blockId):/^\d+_\d+_2_0_0$/u.test(r.blockId))
+      &&(input.propertySlug!==K27_T04_REFERENCE.ownSlug||r.blockId.startsWith(K27_T04_REFERENCE.bookingRoomId+'_'))
+      &&(fixedProducts===undefined||fixedProducts.some(p=>v2?r.blockId.split('_')[0]===p.productId&&r.blockId.split('_')[1]===p.ratePlanId:r.blockId===`${p.productId}_${p.ratePlanId}_2_0_0`))).slice(0,maxProducts);
+    return {overflow:rows.overflow,selected};
+  };
+  const materialIdentity=async(rates:Awaited<ReturnType<typeof selectRates>>)=>{
+    const rows=[];
+    for(const row of rates.selected){
+      const fields=await readBookingMaterialRow(page,row.blockId,true);
+      if(!fields.rowVisible)throw Error('SELECTED_ROW_NOT_VISIBLE');
+      rows.push({blockId:row.blockId,fields});
+    }
+    return {overflow:rates.overflow,rows};
+  };
+  const changed=():never=>{
+    problems.push('SELECTED_RATE_CHANGED_DURING_WAIT');
+    throw Error('SELECTED_RATE_CHANGED_DURING_WAIT');
+  };
+  if(v2)captureStage='PASSIVE_RATE_PRECHECK';
+  const beforeWait=v2?await materialIdentity(await selectRates()):null;
+  if(v2)await requireClear();
   captureStage='INFORMATION_GUARD_ARM';
   if(detailed)await guard.armReadOnlyInformation();
   await requireClear();
@@ -185,32 +235,21 @@ export async function captureBookingRateCells(page:Page,input:{propertySlug:stri
   await requireClear();
   captureStage='RATE_ROWS';
   if(detailed)guard.setInformationPhase('RATE_INFORMATION');
-  const rows=await page.locator('#hprt-table tr[data-block-id]').evaluateAll(es=>{
-    const visible=es.filter(e=>e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0),clipped=visible.slice(0,200),names=new Map<string,{name:string;text:string}>();
-    for(const e of clipped){const a=e.querySelector('[id^="room_type_id_"]');if(a){const id=a.id.slice('room_type_id_'.length);names.set(id,{name:(a as HTMLElement).innerText.slice(0,4001),text:((a.closest('th') as HTMLElement|null)?.innerText??'').slice(0,4001)});}}
-    // Keep this serialized browser callback self-contained: tsx injects a Node-only __name helper for named locals.
-    return {overflow:visible.length>200,rows:clipped.map(e=>{const blockId=(e.getAttribute('data-block-id')??'').slice(0,200),id=blockId.split('_')[0]??'',room=names.get(id);
-      const btn=e.querySelector('.hprt-table-cell-conditions button[aria-controls]');
-      return {blockId,roomName:room?.name??'',roomText:room?.text??'',occupancyText:((e.querySelector('.hprt-table-cell-occupancy') as HTMLElement|null)?.innerText??'').slice(0,4001),priceText:((e.querySelector('.hprt-table-cell-price') as HTMLElement|null)?.innerText??'').slice(0,4001),conditionsText:((e.querySelector('.hprt-table-cell-conditions') as HTMLElement|null)?.innerText??'').slice(0,4001),
-        priceRoleText:((e.querySelector('.hprt-table-cell-price .prco-wrapper') as HTMLElement|null)?.innerText??'').slice(0,4001),
-        taxDetails:Array.from(e.querySelectorAll('.hprt-table-cell-price .hptr-taxinfo-block')).filter(t=>t.getBoundingClientRect().width>0&&t.getBoundingClientRect().height>0).slice(0,6).map(t=>{
-          const label=((t.querySelector('.hptr-taxinfo-label') as HTMLElement|null)?.innerText??'').trim(),all=(t as HTMLElement).innerText.trim();
-          return {label:label.slice(0,51),details:(all.startsWith(label)&&label!==''?all.slice(label.length).trim():'').slice(0,1001)};
-        }),
-        oneRoomOptionEnabled:Array.from(e.querySelectorAll('select option')).some(x=>(x as HTMLOptionElement).value==='1'&&!(x as HTMLOptionElement).disabled&&(x.closest('select') as HTMLSelectElement|null)?.disabled===false&&(x.closest('select')?.getBoundingClientRect().width??0)>0&&(x.closest('select')?.getBoundingClientRect().height??0)>0&&x.closest('select')?.getAttribute('aria-disabled')!=='true'&&!(x.closest('optgroup') as HTMLOptGroupElement|null)?.disabled),
-        oneRoomOptionText:(Array.from(e.querySelectorAll('select option')).find(x=>(x as HTMLOptionElement).value==='1')?.textContent??'').slice(0,4001),policyControlId:btn?.getAttribute('aria-controls')?.slice(0,200)??null};})};
-  });
-  if(rows.overflow)problems.push('RATE_ROW_BUDGET_EXCEEDED');
-  // Keep distinct room/rate products; explicit refundable and non-refundable rows remain separate.
-  const discovered=detailed&&fixedProducts===undefined?rankBookingDiscoveryRows(rows.rows):rows.rows;
-  const selected=discovered.filter(r=>(v2?bookingOpaqueRateId(r.blockId):/^\d+_\d+_2_0_0$/u.test(r.blockId))
-    &&(input.propertySlug!==K27_T04_REFERENCE.ownSlug||r.blockId.startsWith(K27_T04_REFERENCE.bookingRoomId+'_'))
-    &&(fixedProducts===undefined||fixedProducts.some(p=>v2?r.blockId.split('_')[0]===p.productId&&r.blockId.split('_')[1]===p.ratePlanId:r.blockId===`${p.productId}_${p.ratePlanId}_2_0_0`))).slice(0,maxProducts),cells:BookingRateCell[]=[];
+  const rates=await selectRates(),{selected}=rates;
+  if(rates.overflow)problems.push('RATE_ROW_BUDGET_EXCEEDED');
+  if(beforeWait){
+    if(canonicalJson(await materialIdentity(rates))!==canonicalJson(beforeWait))changed();
+    if(canonicalJson(await readBookingHeaderSnapshot(page))!==canonicalJson(passiveHeader))throw Error('PASSIVE_STAY_CHANGED_DURING_RATE_RECHECK');
+    await requireClear();
+  }
+  const cells:BookingRateCell[]=[];
   const material=new Map<string,Awaited<ReturnType<typeof readBookingMaterialRow>>>(),policyDomHashes=new Map<string,string>(),headerBefore=passiveHeader;
-  for(const row of selected){
+  for(const [index,row] of selected.entries()){
     await requireClear();
     if(await page.locator('[role="dialog"]:visible').count()>0)throw Error('UNOWNED_INFORMATION_DIALOG_VISIBLE');
-    if(detailed){const snapshot=await readBookingMaterialRow(page,row.blockId,v2);if(!snapshot.rowVisible)throw Error('SELECTED_ROW_NOT_VISIBLE');material.set(row.blockId,snapshot);const {rowVisible,selectedValues,roomHref,roomControls,...fields}=snapshot;Object.assign(row,fields);}
+    if(detailed){const snapshot=await readBookingMaterialRow(page,row.blockId,v2);if(!snapshot.rowVisible)throw Error('SELECTED_ROW_NOT_VISIBLE');
+      if(beforeWait&&canonicalJson(snapshot)!==canonicalJson(beforeWait.rows[index]!.fields))changed();
+      material.set(row.blockId,snapshot);const {rowVisible,selectedValues,roomHref,roomControls,...fields}=snapshot;Object.assign(row,fields);}
     const rowProblems:string[]=[],problem=(reason:string)=>{(detailed?rowProblems:problems).push(reason);};
     captureStage='ROOM_TAX_DETAILS';
     const productFacts=detailed?await captureBookingProductFacts(page,guard,{blockId:row.blockId,roomName:scrubExcerpt(row.roomName,200)},v2):undefined;

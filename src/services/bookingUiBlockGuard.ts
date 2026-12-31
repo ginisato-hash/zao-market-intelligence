@@ -141,6 +141,9 @@ export class BookingUiBlockGuard {
     const bounded=async(pending:Promise<unknown>)=>{let timer:ReturnType<typeof setTimeout>|undefined;try{await Promise.race([pending,new Promise<void>((_,reject)=>{timer=setTimeout(()=>reject(Error('GUARD_PREPARE_TIMEOUT')),Math.max(0,deadline-performance.now()));})]);if(performance.now()>deadline)throw Error('GUARD_PREPARE_TIMEOUT');}finally{if(timer!==undefined)clearTimeout(timer);}};
     this.routePreparation=(async()=>{
       context.on('request',this.informationRequestSeen);this.registration.REQUEST_LISTENER_ON=this.order();
+      // Watch popups for the entire owned page lifetime, including any
+      // pre-arm wait. The listener is removed after verified termination.
+      context.on('page',this.unexpectedPage);
       context.on('requestfinished',this.causalFinished);context.on('requestfailed',this.causalFailed);
       try{this.registration.CONTEXT_ROUTE_BEGIN=this.order();await bounded(context.route('**/*',this.informationRoute));this.registration.CONTEXT_ROUTE_READY=this.order();this.causalBoundaries.contextReady=this.causalOrder();this.registration.PAGE_ROUTE_BEGIN=this.order();await bounded(this.page.route('**/*',this.informationRoute));this.registration.PAGE_ROUTE_READY=this.order();this.causalBoundaries.pageReady=this.causalOrder();this.routingPrepared=true;}
       catch{this.recordCausalDeny('PREPARE_FAILED');this.informationSwitched=true;this.informationFailure('GUARD_ARM_FAILED');throw Error('INFORMATION_GUARD_PREPARE_FAILED');}
@@ -148,6 +151,10 @@ export class BookingUiBlockGuard {
   }
   async armReadOnlyInformation():Promise<void>{
     if(this.informationArmed)return;
+    if(this.routingPrepared&&this.initialLoad?.drainBeforeInformation){
+      const waited=await this.initialLoad.drainBeforeInformation(()=>this.stateVerified&&!this.hardStop&&this.reason===null);
+      if(waited)await this.requireClear();
+    }
     this.boundary('INSTALLING');
     // One fresh wait at the actual arm boundary, after passive DOM prechecks.
     // Keep the initial observer until both ALL-HTTP routes are installed.
@@ -164,7 +171,7 @@ export class BookingUiBlockGuard {
     }
     // Both handlers already exist on the owned path. There is no await from
     // switching every HTTP request to DENY through the quiet handoff check.
-    this.recordCausalDeny('INFORMATION_ARM');this.informationSwitched=true;this.informationArmed=true;context.on('page',this.unexpectedPage);
+    this.recordCausalDeny('INFORMATION_ARM');this.informationSwitched=true;this.informationArmed=true;if(!this.routingPrepared)context.on('page',this.unexpectedPage);
     this.page.once('close',()=>{if(isOwnedBookingBrowser(this.page.context().browser())){if(!this.ownedTerminationPlanned)this.informationFailure('PAGE_CLOSE_FAILED');return;}void this.finishReadOnlyInformation().catch(()=>{this.stateVerified=false;});});
     if(this.initialLoad){const continuationPending=this.initialContinuations.size>0;this.initialLoadHandoffVerified=this.initialLoad.finishQuietHandoff()&&!continuationPending;if(continuationPending)this.informationFailure('GUARD_ARM_FAILED');if(!this.initialLoadHandoffVerified){
       // A request already seen during installation without any route callback

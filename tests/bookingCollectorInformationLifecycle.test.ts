@@ -5,12 +5,15 @@ import {readFileSync,mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
+import {createServer} from 'node:http';
+import {once} from 'node:events';
 import ts from 'typescript';
 import {chromium,type Browser} from 'playwright';
 import {launchOwnedBookingBrowser,ownedBookingBrowserStatus,terminateOwnedBookingBrowser} from '../src/services/bookingOwnedBrowser';
 import {createAnonymousBookingCaptureContext} from '../src/services/bookingProductObservability';
-import {captureBookingRateCells,deriveBookingRateCell} from '../src/services/bookingRateCellEvidence';
+import {captureBookingRateCells,deriveBookingRateCell,directionalBookingReceipt} from '../src/services/bookingRateCellEvidence';
 import {BookingUiBlockGuard} from '../src/services/bookingUiBlockGuard';
+import {selectFixedTwoPersonSignals} from '../src/services/bookingFixedProductSelection';
 import {listingCaptureFinalGuardClear} from '../src/services/observedListingRelative';
 import {classifyBlock} from '../src/services/crawlThrottlePolicy';
 import {productFactsFixtureHtml} from './fixtures/bookingProductFactsPage';
@@ -26,7 +29,7 @@ function actualCollector(overrides:Record<string,unknown>){
  const fixtureNow=Date.parse('2027-01-14T12:00:00+09:00');
  const dependencies={
   buildBookingPreviewRowPolicyDiagnostics:(row:any)=>buildBookingPreviewRowPolicyDiagnostics({warning_flags:[],...row}),
-  observeBookingCurrentDocument,InvalidCollectionStay,
+  observeBookingCurrentDocument,directionalBookingReceipt,InvalidCollectionStay,selectFixedTwoPersonSignals,
   isFutureStay:(date:string)=>isFutureStay(date,'2027-01-14'),
   requireFutureStay:(...args:Parameters<typeof requireFutureStay>)=>{
    const clock=vi.spyOn(Date,'now').mockReturnValue(fixtureNow);
@@ -70,11 +73,63 @@ it('baseline screenshot resources cannot poison the strict information phase or 
  }finally{for(const b of browsers)await terminateOwnedBookingBrowser(b);rmSync(debug,{recursive:true,force:true});}
 },30000);
 
-async function runFreshLoadFixture(mode:'delayed-baseline'|'click-post'|'timeout'|'without-barrier'|'precheck-baseline'|'during-arm'|'before-route-ready'|'quantity-change'|'header-change'|'unmatched-final'){
+type WaitCase='change-fixed-id'|'static-overflow'|'fixed-ok'|'static-adults'|'static-rooms'|'static-children'|'change-price'|'change-option'|'change-id'|'change-adults'|'change-rooms'|'change-party-text'|'exhausted'|'new-stream'|'failed-initial'|'open-popup';
+async function runFreshLoadFixture(mode:WaitCase|'precheck-triplet'|'delayed-baseline'|'click-post'|'timeout'|'without-barrier'|'precheck-baseline'|'during-arm'|'before-route-ready'|'quantity-change'|'header-change'|'unmatched-final'){
+ const fixed=mode==='fixed-ok'||mode==='change-fixed-id';
+ const party={'static-adults':'大人1名 子供0名 1部屋','static-rooms':'大人2名 子供0名 ２部屋','static-children':'大人2名 子供1名 1部屋'};
+ const html=mode==='header-change'||mode.startsWith('change-')||mode.startsWith('static-')||fixed
+   ?productFactsFixtureHtml().replace('>Party</button>', '>'+(party[mode as keyof typeof party]??'Party')+'</button>')
+     .replace('<select>', mode==='static-overflow'?"<select hidden><option value='0'>0</option></select>".repeat(6)+'<select>':'<select>')
+   :guardedCalendarFixture('normal');
  const browsers:Browser[]=[],launch=async()=>{const b=await launchOwnedBookingBrowser();browsers.push(b);return b;},debug=mkdtempSync(join(tmpdir(),'booking-fresh-load-'));
  let documents=0,baselinePosts=0,reservations=0,barrierEntries=0,armed=0,informationClicks=0;
  let fixturePage:any;
- class ObservedGuard extends BookingUiBlockGuard {async closeReadOnlyInformationPage(){if(mode==='without-barrier')await new Promise(r=>setTimeout(r,300));informationClicks+=await fixturePage.evaluate(()=>(window as any).fixtureInformationClicks??0).catch(()=>0);return super.closeReadOnlyInformationPage();}private injected=false;private finalInjected=false;async armReadOnlyInformation(){if(['precheck-baseline','quantity-change','header-change'].includes(mode)&&!this.injected){this.injected=true;await fixturePage.evaluate((m:string)=>{setTimeout(()=>{if(m==='precheck-baseline')void fetch('/precheck-delayed',{method:'POST'}).catch(()=>{});else if(m==='quantity-change')(document.querySelector('#hprt-table select') as HTMLSelectElement).value='1';else document.querySelector('[data-testid="searchbox-dates-container"]')!.setAttribute('aria-label','2027年1月17日(日) — 2027年1月18日(月)');},250);},mode);}await super.armReadOnlyInformation();armed++;}
+ class ObservedGuard extends BookingUiBlockGuard {async closeReadOnlyInformationPage(){if(mode==='without-barrier')await new Promise(r=>setTimeout(r,300));informationClicks+=await fixturePage.evaluate(()=>(window as any).fixtureInformationClicks??0).catch(()=>0);return super.closeReadOnlyInformationPage();}private injected=false;private finalInjected=false;async armReadOnlyInformation(){
+   if(mode.startsWith('change-')){
+    // Simulate a change after the passive read, while one real fetch is still
+    // in flight. Keep the document, URL and prices unchanged in the ID case.
+    const requested=fixturePage.waitForRequest((r:{url:()=>string})=>r.url().endsWith('/wait-change'));
+    await fixturePage.evaluate((which:string)=>{
+     void fetch('/wait-change',{method:'POST'}).catch(()=>{});
+     setTimeout(()=>{
+      const row=document.querySelector('#hprt-table tr[data-block-id]')!;
+      const party=document.querySelector('button[aria-label^="宿泊人数と部屋数"]')!;
+      if(which==='change-price'){
+       row.querySelector('.prco-wrapper')!.textContent='1泊 大人2名 ￥22,000';
+       row.querySelector('option[value="1"]')!.textContent='1 (￥22,000)';
+      }else if(which==='change-fixed-id'){
+       row.setAttribute('data-block-id','123_456_2_0_1');
+       row.querySelector('[aria-controls^="policyModal_"]')!.setAttribute('aria-controls','policyModal_123_456_2_0_1');
+       document.getElementById('policyModal_123_456_2_0_0')!.id='policyModal_123_456_2_0_1';
+      }else if(which==='change-id'){
+       row.setAttribute('data-block-id','123_457_2_0_0');
+       row.querySelector('[aria-controls^="policyModal_"]')!.setAttribute('aria-controls','policyModal_123_457_2_0_0');
+       document.getElementById('policyModal_123_456_2_0_0')!.id='policyModal_123_457_2_0_0';
+      }else if(which==='change-party-text')party.textContent='大人1名 子供0名 1部屋';
+      else if(which==='change-rooms')party.setAttribute('aria-label','宿泊人数と部屋数。大人2名 子供0名 2部屋');
+      else if(which==='change-adults')party.setAttribute('aria-label','宿泊人数と部屋数。大人1名 子供0名 1部屋');
+      else if(which==='change-option')row.querySelector('option[value="1"]')!.textContent='1 (￥19,000)';
+     },120);
+    },mode);
+    await requested;
+   }
+   if(mode==='new-stream'){
+    await fixturePage.evaluate(()=>{setInterval(()=>void fetch('/new',{method:'POST'}).catch(()=>{}),165);});
+   }
+   if(mode==='open-popup'){
+    await fixturePage.evaluate(()=>{window.open('about:blank');});
+   }
+   if(mode==='exhausted'||mode==='failed-initial'){
+    const started=fixturePage.waitForRequest((r:{url:()=>string})=>r.url().endsWith('/old'));
+    await fixturePage.evaluate(()=>{void fetch('/old',{method:'POST'}).catch(()=>{});});
+    await started;
+   }
+   if(mode==='precheck-triplet'){
+    const started=fixturePage.waitForRequest((r:{url:()=>string})=>r.url().endsWith('/delayed-2'));
+    await fixturePage.evaluate(()=>{for(let i=0;i<3;i++)void fetch('/delayed-'+i,{method:'POST'}).catch(()=>{});});
+    await started;
+   }
+   if(['precheck-baseline','quantity-change','header-change'].includes(mode)&&!this.injected){this.injected=true;await fixturePage.evaluate((m:string)=>{setTimeout(()=>{if(m==='precheck-baseline')void fetch('/precheck-delayed',{method:'POST'}).catch(()=>{});else if(m==='quantity-change')(document.querySelector('#hprt-table select') as HTMLSelectElement).value='1';else document.querySelector('[data-testid="searchbox-dates-container"]')!.setAttribute('aria-label','2027年1月17日(日) — 2027年1月18日(月)');},250);},mode);}await super.armReadOnlyInformation();armed++;}
  // Exercise the arm-time installer only in its two dedicated race tests.
  // All other cases use the owned preinstalled path from about:blank.
  override async prepareInformationRoutesBeforeNavigation(){
@@ -82,12 +137,23 @@ async function runFreshLoadFixture(mode:'delayed-baseline'|'click-post'|'timeout
   return super.prepareInformationRoutesBeforeNavigation();
  }
  async finishReadOnlyInformation(){if(mode==='unmatched-final'&&!this.finalInjected&&fixturePage.isClosed()){this.finalInjected=true;(this as any).informationRequestSeen({method:()=> 'GET',resourceType:()=> 'xhr',isNavigationRequest:()=>false});}await super.finishReadOnlyInformation();}}
- const readiness=mode==='timeout'?()=>({waitForFreshQuiet:async()=>{barrierEntries++;return {status:'TIMED_OUT_NO_INFORMATION'};},finishQuietHandoff:()=>false,dispose:()=>{}}):mode==='without-barrier'?()=>({waitForFreshQuiet:async()=>({status:'QUIET_BEFORE_INFORMATION'}),finishQuietHandoff:()=>true,dispose:()=>{}}):(page:any)=>{const b=observeBookingInitialLoad(page);return {...b,waitForFreshQuiet:async()=>{barrierEntries++;return b.waitForFreshQuiet();}};};
+ const readiness=mode==='timeout'?()=>({waitForFreshQuiet:async()=>{barrierEntries++;return {status:'TIMED_OUT_NO_INFORMATION'};},finishQuietHandoff:()=>false,dispose:()=>{}}):mode==='without-barrier'?()=>({waitForFreshQuiet:async()=>({status:'QUIET_BEFORE_INFORMATION'}),finishQuietHandoff:()=>true,dispose:()=>{}}):(page:any)=>{const b=observeBookingInitialLoad(page);return {...b,beginNavigation:(ms:number)=>b.beginNavigation(mode==='exhausted'?1:ms),waitForFreshQuiet:async()=>{barrierEntries++;return b.waitForFreshQuiet();}};};
  const collect=actualCollector({launchOwnedBookingBrowser:launch,ownedBookingBrowserStatus,terminateOwnedBookingBrowser,USER_AGENT:'synthetic-agent',observeBookingInitialLoad:readiness,
+  observeBookingCurrentDocument:async(page:Parameters<typeof observeBookingCurrentDocument>[0])=>{
+   const observer=await observeBookingCurrentDocument(page);
+   return mode!=='exhausted'?observer:{...observer,postFetchDiagnostics:()=>({started:1,finished:1,withHeaders:1,pending:0})};
+  },
   createAnonymousBookingCaptureContext:async(b:Browser,agent:string)=>{
    const context=await createAnonymousBookingCaptureContext(b,agent);
-   await context.route('**/*',route=>{if(route.request().isNavigationRequest())documents++;else if(route.request().method()==='POST')baselinePosts++;
-    return route.fulfill({status:200,contentType:'text/html; charset=utf-8',body:(mode==='header-change'?productFactsFixtureHtml():guardedCalendarFixture('normal')).replace("<div class='prco-wrapper'>￥20,000</div>","<div class='prco-wrapper'>1泊 大人2名 ￥20,000</div>")});});
+   await context.route('**/*',async route=>{if(route.request().isNavigationRequest())documents++;else if(route.request().method()==='POST')baselinePosts++;
+    if(route.request().url().endsWith('/wait-change'))await new Promise(r=>setTimeout(r,450));
+    if(route.request().url().endsWith('/old')){
+     if(mode==='failed-initial')return route.abort('failed');
+     await new Promise(r=>setTimeout(r,6700));
+     return route.abort('failed').catch(()=>{});
+    }
+    if(mode==='precheck-triplet'&&route.request().url().includes('/delayed-'))await new Promise(r=>setTimeout(r,6100));
+    return route.fulfill({status:200,contentType:'text/html; charset=utf-8',body:html.replace("<div class='prco-wrapper'>￥20,000</div>","<div class='prco-wrapper'>1泊 大人2名 ￥20,000</div>")});});
    if(mode==='during-arm'){const route=context.route.bind(context);context.route=(async(...args:Parameters<typeof context.route>)=>{const installed=await route(...args);await fixturePage.evaluate(()=>fetch('/during-arm',{method:'POST'}).catch(()=>{}));return installed;}) as typeof context.route;}
    if(mode==='before-route-ready'){const route=context.route.bind(context);context.route=(async(...args:Parameters<typeof context.route>)=>{await fixturePage.evaluate(()=>fetch('/before-route-ready',{method:'POST'}).catch(()=>{}));return route(...args);}) as typeof context.route;}
    const newPage=context.newPage.bind(context);context.newPage=async()=>{const page=await newPage(),wait=page.waitForTimeout.bind(page);
@@ -104,11 +170,66 @@ async function runFreshLoadFixture(mode:'delayed-baseline'|'click-post'|'timeout
   join,mkdirSync,writeFileSync,createHash,BookingUiBlockGuard:ObservedGuard,captureBookingRateCells,deriveBookingRateCell,classifyBlock,
   analyzeBookingRenderedDomSignals:()=>({synthetic:true}),buildBookingRenderedDomRow:(x:unknown)=>x,toPreviewRow:(x:unknown)=>x,
   sanitizeBookingUrl:()=> 'synthetic',toSingleLine:(x:unknown)=>String(x)});
- const targets=['external','external-two'].map(property_slug=>({property_slug,canonical_property_name:'synthetic',reason_codes:[],checkin:'2027-01-15'})),captures:Array<Record<string,unknown>>=[];
+ const onePage=fixed||mode.startsWith('static-')||mode.startsWith('change-')||['exhausted','new-stream','open-popup','failed-initial'].includes(mode);
+ const targets=(onePage?['external']:['external','external-two']).map(property_slug=>({property_slug,canonical_property_name:'synthetic',reason_codes:[],checkin:'2027-01-15'})),captures:Array<Record<string,unknown>>=[];
  const loop:Record<string,unknown>={};
- try{const rows=await collect(targets,debug,'2027-01-15T00:00:00+09:00',undefined,captures,()=>{reservations++;return true;},null,undefined,loop);return {rows,captures,documents,baselinePosts,reservations,barrierEntries,armed,informationClicks,loop};}
+ try{const rows=await collect(targets,debug,'2027-01-15T00:00:00+09:00',undefined,captures,()=>{reservations++;return true;},fixed?{products:[{source:'booking',sourcePropertyId:'external',productId:'123',ratePlanId:'456',standardProduct:{maxAdults:2}}]}:null,undefined,loop);return {rows,captures,documents,baselinePosts,reservations,barrierEntries,armed,informationClicks,loop};}
  finally{for(const b of browsers)await terminateOwnedBookingBrowser(b);rmSync(debug,{recursive:true,force:true});}
 }
+it.each(['static-adults','static-rooms','static-children'] as const)(
+ 'the actual collector refuses %s when the visible header already contradicts the accessible label',async mode=>{
+  const r=await runFreshLoadFixture(mode);
+  expect([r.documents,r.reservations,r.informationClicks,r.armed]).toEqual([1,1,0,0]);
+  expect(r.captures[0]).toMatchObject({cells:0});
+  expect(r.captures[0]?.problems).toContain('VISIBLE_PARTY_CONFLICT_NO_INTERACTION');
+ },15000);
+it('the actual collector refuses a quantity outside the bounded DOM capture',async()=>{
+ const r=await runFreshLoadFixture('static-overflow');
+ expect([r.documents,r.reservations,r.informationClicks,r.armed]).toEqual([1,1,0,0]);
+ expect(r.captures[0]).toMatchObject({cells:0,marketPriceEligible:false});
+},15000);
+it('the actual collector keeps one unchanged fixed product through the guard',async()=>{
+ const r=await runFreshLoadFixture('fixed-ok');
+ expect([r.documents,r.reservations,r.armed]).toEqual([1,1,1]);
+ expect(r.captures[0]).toMatchObject({cells:1,initialLoadHandoffVerified:true,pageFinalBlockStateVerified:true});
+},15000);
+it.each(['change-fixed-id','change-price','change-option','change-id','change-adults','change-rooms','change-party-text'] as const)(
+ 'the actual collector refuses %s during the initial drain before any information click',async mode=>{
+  const r=await runFreshLoadFixture(mode);
+  expect([r.documents,r.reservations,r.baselinePosts,r.barrierEntries,r.armed]).toEqual([1,1,1,1,1]);
+  expect(r.informationClicks).toBe(0);
+  expect(r.captures[0]).toMatchObject({cells:0,initialLoadHandoffVerified:true,
+   initialLoadReadiness:{status:'QUIET_BEFORE_INFORMATION',pendingRequests:0,initialDiagnostics:{drain:{pendingAtStart:1}}}});
+  const reason=mode==='change-fixed-id'||mode==='change-price'||mode==='change-id'||mode==='change-option'
+   ?'SELECTED_RATE_CHANGED_DURING_WAIT':'CAPTURE_STAGE_INFORMATION_GUARD_ARM';
+  expect(r.captures[0]?.problems).toContain(reason);
+ },15000);
+it.each(['exhausted','new-stream'] as const)('the actual collector refuses %s even if protocol counters appear complete',async mode=>{
+ const r=await runFreshLoadFixture(mode);
+ expect(r.documents).toBe(1);expect(r.informationClicks).toBe(0);expect(r.armed).toBe(0);
+ expect(r.captures[0]).toMatchObject({cells:0,initialLoadHandoffVerified:null,initialLoadReadiness:{status:'TIMED_OUT_NO_INFORMATION'}});
+ if(mode==='exhausted'){
+  expect(r.captures[0]?.protocolPostFetch).toMatchObject({started:1,finished:1,pending:0});
+  expect(r.captures[0]?.initialLoadReadiness).toMatchObject({pendingRequests:1});
+ }else expect(r.baselinePosts).toBeGreaterThan(5);
+},18000);
+it('the actual collector accounts for an initial request failure as failed, separate from the successful main document',async()=>{
+ const r=await runFreshLoadFixture('failed-initial');
+ expect(r.captures[0]?.initialLoadReadiness).toMatchObject({pendingRequests:0,failedRequests:1});
+ expect(r.captures[0]?.protocolPostFetch).toMatchObject({started:1,finished:0,failed:1,pending:0});
+},15000);
+it('the actual collector refuses an unexpected popup before arming the guard',async()=>{
+ const r=await runFreshLoadFixture('open-popup');
+ expect(r.informationClicks).toBe(0);expect(r.armed).toBe(0);
+ expect(r.captures[0]).toMatchObject({status:'CAPTURE_FAILED',marketPriceEligible:false,pageFinalBlockStateVerified:false});expect(r.captures[0]?.cells).toBeUndefined();
+},15000);
+it('the actual collector waits once for delayed baseline traffic, then reads both properties under fresh guards',async()=>{
+ const r=await runFreshLoadFixture('precheck-triplet');
+ expect([r.rows.length,r.documents,r.reservations,r.baselinePosts,r.barrierEntries,r.armed]).toEqual([2,2,2,6,2,2]);
+ for(const c of r.captures)expect(c).toMatchObject({cells:1,initialLoadHandoffVerified:true,informationRequestRefused:false,
+  protocolPostFetch:{scope:'PAGE_SESSION_POST_FETCH_DIAGNOSTIC_ONLY',started:3,finished:3,pending:0,overflow:false},
+  initialLoadReadiness:{status:'QUIET_BEFORE_INFORMATION',pendingRequests:0,initialDiagnostics:{drain:{pendingAtStart:3,pendingAtEnd:0}}}});
+},30000);
 it('waits for a fresh passive window after screenshots; delayed baseline POST never enters the information guard',async()=>{const r=await runFreshLoadFixture('delayed-baseline');expect(r.rows).toHaveLength(2);expect(r.documents).toBe(2);expect(r.baselinePosts).toBe(2);expect(r.barrierEntries).toBe(2);expect(r.captures.every(c=>c.cells===1&&c.informationRequestRefused===false&&c.pageFinalBlockStateVerified===true)).toBe(true);expect(r.captures.every(c=>(c.initialLoadReadiness as any).status==='QUIET_BEFORE_INFORMATION')).toBe(true);},30000);
 it('v2 aborts click POSTs without discarding independently unchanged rows or later properties',async()=>{const r=await runFreshLoadFixture('click-post');expect(r.rows).toHaveLength(2);expect(r.reservations).toBe(2);expect(r.documents).toBe(2);expect(r.baselinePosts).toBe(0);expect(r.captures.every(c=>c.cells===1&&c.informationRequestRefused===true&&c.pageFinalBlockStateVerified===true)).toBe(true);},30000);
 it('a never-quiet page receives no information interaction or retry',async()=>{const r=await runFreshLoadFixture('timeout');expect(r.rows).toHaveLength(2);expect(r.armed).toBe(0);expect(r.barrierEntries).toBe(2);expect(r.captures.every(c=>c.status==='INITIAL_LOAD_NOT_QUIESCENT_NO_INFORMATION')).toBe(true);expect(r.baselinePosts).toBe(0);},30000);
@@ -130,7 +251,15 @@ it('normal collector saves the final unmatched request and actual loop stop ordi
 
 // Replay the real pre-capture gate using owned synthetic pages. These statuses
 // reproduce a possible failure mechanism; they do not identify the actual OTA cause.
-async function runCaptureEntryFixture(mode:'200'|'202'|'403'|'goto-timeout'|'overflow'|'202-reload'|'202-xhr'|'202-iframe'|'202-fake-response'|'202-wrong-tuple'|'200-reload-202'|'document-replaced'|'202-later-403'|'202-captcha'|'202-fake-timing'|'document-protocol-stall'|'root-replaced'|'quiet-document-replaced'|'202-later-429'){
+async function runCaptureEntryFixture(mode:'redirect-other-origin'|'200'|'202'|'403'|'goto-timeout'|'overflow'|'202-reload'|'202-xhr'|'202-iframe'|'202-fake-response'|'202-wrong-tuple'|'200-reload-202'|'document-replaced'|'202-later-403'|'202-captcha'|'202-fake-timing'|'document-protocol-stall'|'root-replaced'|'quiet-document-replaced'|'202-later-429'){
+ // A real second hop, restricted to loopback. A new 200 response must
+ // never inherit the requested property's identity.
+ const redirectStatuses:number[]=[];
+ const redirect=mode==='redirect-other-origin'?createServer((_req,response)=>{
+  response.writeHead(200,{'content-type':'text/html; charset=utf-8','connection':'close'});
+  response.end(productFactsFixtureHtml());
+ }):null;
+ if(redirect){redirect.listen(0,'127.0.0.1');await once(redirect,'listening');}
  const browsers:Browser[]=[],debug=mkdtempSync(join(tmpdir(),'booking-capture-entry-'));let captureCalls=0,fixturePage:any;
  class DocumentSwapGuard extends BookingUiBlockGuard{override async armReadOnlyInformation(){await super.armReadOnlyInformation();if(mode==='quiet-document-replaced')await fixturePage.evaluate((html:string)=>{document.open();document.write(html);document.close();},productFactsFixtureHtml());}}
  const collect=actualCollector({launchOwnedBookingBrowser:async()=>{const b=await launchOwnedBookingBrowser();browsers.push(b);return b;},ownedBookingBrowserStatus,terminateOwnedBookingBrowser,USER_AGENT:'synthetic-agent',
@@ -138,11 +267,16 @@ async function runCaptureEntryFixture(mode:'200'|'202'|'403'|'goto-timeout'|'ove
    const context=await createAnonymousBookingCaptureContext(b,agent);
    if(mode==='document-protocol-stall'){const open=context.newCDPSession.bind(context);context.newCDPSession=async page=>{const session=await open(page),send=session.send.bind(session);let docs=0;session.send=(async(method:any,params:any)=>{if(method==='DOM.getDocument'&&++docs===2)return new Promise(()=>{});return send(method,params);}) as typeof session.send;return session;};}
    let mainDocuments=0;
-   const observedStatuses:number[]=[];
+   const observedStatuses=redirectStatuses;
    context.on('response',response=>{if(response.request().isNavigationRequest())observedStatuses.push(response.status());});
    await context.route('**/*',route=>{
     const request=route.request(),main=request.isNavigationRequest()&&request.frame().parentFrame()===null;
     if(main)mainDocuments++;
+    if(main&&redirect&&mainDocuments===1){
+      const address=redirect.address();
+      if(!address||typeof address==='string')throw Error('NO_LOOPBACK');
+      return route.fulfill({status:302,headers:{location:'http://127.0.0.1:'+address.port+'/other'},body:''});
+    }
     const transition=['202-reload','202-wrong-tuple','200-reload-202','202-later-403','202-later-429','202-captcha'].includes(mode);
     const status=mode==='403'?403:mode==='202'||mode==='202-xhr'||mode==='202-iframe'||mode==='202-fake-response'||mode==='202-fake-timing'?202:transition?(mainDocuments===1?(mode==='200-reload-202'?200:202):mode==='200-reload-202'?202:(mode==='202-later-403'||mode==='202-later-429')&&mainDocuments===2?(mode==='202-later-429'?429:403):200):200;
     const action=transition&&mainDocuments===1?`<script>setTimeout(()=>location.replace(${JSON.stringify(mode==='202-wrong-tuple'?request.url().replace('checkin=2027-01-15','checkin=2027-01-17'):request.url())}),30)</script>`:(mode==='202-later-403'||mode==='202-later-429')&&mainDocuments===2?`<script>setTimeout(()=>location.reload(),30)</script>`:mode==='202-xhr'?'<script>fetch("/extra")</script>':mode==='202-iframe'?'<iframe src="/extra"></iframe>':'';
@@ -168,9 +302,15 @@ async function runCaptureEntryFixture(mode:'200'|'202'|'403'|'goto-timeout'|'ove
   captureBookingRateCells:async(...args:Parameters<typeof captureBookingRateCells>)=>{captureCalls++;return captureBookingRateCells(...args);},deriveBookingRateCell,classifyBlock,
   analyzeBookingRenderedDomSignals:(input:unknown)=>input,buildBookingRenderedDomRow:(x:unknown)=>x,toPreviewRow:(x:unknown)=>x,sanitizeBookingUrl:()=> 'synthetic',toSingleLine:(x:unknown)=>String(x)});
  const captures:Array<Record<string,any>>=[],loop:Record<string,unknown>={};
- try{const rows=await collect([{property_slug:'synthetic',canonical_property_name:'synthetic',reason_codes:[],checkin:'2027-01-15'}],debug,'2027-01-15T00:00:00+09:00',undefined,captures,()=>true,null,undefined,loop);return {captures,rows,loop,captureCalls,browserStatuses:browsers.map(ownedBookingBrowserStatus)};}
- finally{for(const b of browsers)await terminateOwnedBookingBrowser(b);rmSync(debug,{recursive:true,force:true});}
+ try{const rows=await collect([{property_slug:'synthetic',canonical_property_name:'synthetic',reason_codes:[],checkin:'2027-01-15'}],debug,'2027-01-15T00:00:00+09:00',undefined,captures,()=>true,null,undefined,loop);return {captures,rows,loop,captureCalls,redirectStatuses,browserStatuses:browsers.map(ownedBookingBrowserStatus)};}
+ finally{if(redirect){redirect.closeAllConnections();await new Promise<void>(resolve=>redirect.close(()=>resolve()));}for(const b of browsers)await terminateOwnedBookingBrowser(b);rmSync(debug,{recursive:true,force:true});}
 }
+it('the actual collector refuses HTTP redirect to an unrelated 200 document',async()=>{
+ const r=await runCaptureEntryFixture('redirect-other-origin');
+ expect(r.redirectStatuses).toEqual([302,200]);
+ expect(r.captureCalls).toBe(0);
+ expect(r.captures[0]).toMatchObject({marketPriceEligible:false,currentDocumentHttpProof:{status:'UNVERIFIED'}});
+},15000);
 it.each(['200','202','403','goto-timeout'] as const)('capture entry diagnostics distinguish %s without changing the real capture or block gate',async mode=>{
  const r=await runCaptureEntryFixture(mode),c=r.captures[0]!,d=c.captureEntryDiagnostics;
  expect(d.schema).toBe('BOOKING_CAPTURE_ENTRY_DIAGNOSTICS_V1');

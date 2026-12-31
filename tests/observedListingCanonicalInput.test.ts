@@ -1,6 +1,6 @@
 import {it,expect,afterEach,vi} from 'vitest';
 import Database from 'better-sqlite3';
-import {mkdtempSync,realpathSync,mkdirSync,writeFileSync,readFileSync,rmSync,existsSync} from 'node:fs';
+import {mkdtempSync,realpathSync,mkdirSync,writeFileSync,readFileSync,rmSync,existsSync,truncateSync} from 'node:fs';
 import {join} from 'node:path';import {tmpdir} from 'node:os';import {createHash} from 'node:crypto';
 import {buildRowHash} from '../src/services/localHistorySchemaDesign';
 import {BOOKING_ADOPTION_V2,BOOKING_ADOPTION_V2_DIGEST} from '../src/services/bookingProductObservability';
@@ -23,6 +23,23 @@ function row(id:string,at:string,price:number,change:Record<string,string>={}):L
 }
 const policy={version:'SYNTHETIC_NOT_ACCEPTED',maxCurrentAgeHours:48,maxComparisonAgeHours:168,minProperties:3,validForMinutes:120,productionAccepted:false as const};
 function fixture(){const root=realpathSync(mkdtempSync(join(tmpdir(),'listing-canonical-')));dirs.push(root);mkdirSync(join(root,'.data'),{recursive:true});const dbPath=join(root,'.data/zao-market-intelligence.sqlite'),db=new Database(dbPath);db.exec('CREATE TABLE market_signal_history(row_id TEXT PRIMARY KEY,row_hash TEXT,raw_json TEXT,source TEXT,checkin_date TEXT,collected_at_jst TEXT)');const rows=[0,1,2].flatMap(i=>[row('p'+i,'2026-10-29T04:00:00Z',10000),row('p'+i,'2026-10-30T04:00:00Z',10000)]);for(const r of rows)db.prepare('INSERT INTO market_signal_history VALUES(?,?,?,?,?,?)').run(r.rowId,r.rowHash,JSON.stringify(r.raw),'booking',date,r.raw.collected_at_jst);db.close();const body={kind:'K27_MARKET_QUOTE_REQUEST_V1' as const,propertyId:'330695' as const,createdAt:asOf,expiresAt:'2026-11-02T15:00:00.000Z',source:{runId:'k27run_2026-11-01_00000000',releaseGitSha:'a'.repeat(40),bundleSha256:'b'.repeat(64),graphSha256:'c'.repeat(64),evidenceSha256:'d'.repeat(64),observedAt:asOf},needs:[{stayDate:date,admittedAt:asOf,priceDecisionEligible:true,decisionImpact:1,changedAt:null,dateEvidenceSha256:'e'.repeat(64)}]};const request={...body,requestSha256:digest(body)} as RmsQuoteRequest;return {root,dbPath,request};}
+it('projects a sparse market DB through 1 GiB and rejects one byte more without changing the pointer',()=>{
+ const {f,env,runId,reportPath,sha}=publisherFixture(),limit=1024**3;
+ const before=captureObservedListingCanonicalInput({...f,asOf,policy,producerCodeSha256s:[digest('producer')],quarantine:[]});
+ for(const [size,status] of [[512*1024**2+1,'OK'],[limit*3/4,'WARNING'],[limit,'CRITICAL']] as const){
+  truncateSync(f.dbPath,size);
+  const next=captureObservedListingCanonicalInput({...f,asOf,policy,producerCodeSha256s:[digest('producer')],quarantine:[]});
+  expect(next.marketDbCapacity).toEqual({bytes:size,limitBytes:limit,remainingBytes:limit-size,status});
+  expect(next.manifest.rowRefs).toEqual(before.manifest.rowRefs);
+ }
+ const opts={...f,runId,reportPath,mirrorExact:true},pointer=join(f.root,'.data/market-listing',sha,'current.json');
+ expect(recordNormalObservedListing(env,opts)).toMatchObject({status:'NORMAL_OBSERVED_LISTING_PUBLISHED',marketDbCapacity:{remainingBytes:0,status:'CRITICAL'}});
+ const saved=readFileSync(pointer);truncateSync(f.dbPath,limit+1);
+ let savedFailure:Record<string,unknown>|undefined;
+ expect(recordNormalObservedListingDiagnostic(env,opts,value=>{savedFailure=value;})).toMatchObject({failureStage:'CANONICAL_INPUT',failureCode:'LISTING_MARKET_DB_SIZE'});
+ expect(savedFailure).toMatchObject({marketDbCapacityAtFailure:{status:'OVER_LIMIT',remainingBytes:-1}});
+ expect(readFileSync(pointer)).toEqual(saved);
+});
 it('projects only requested dates into RAM, binds independent full rows and rejects a late WAL',()=>{const f=fixture(),x=captureObservedListingCanonicalInput({...f,asOf,policy,producerCodeSha256s:[digest('producer')],quarantine:[]});expect(x.artifact.days[0]!.status).toBe('SUPPORTED_NEUTRAL');expect(x.manifest.canonicalRows).toBe(6);expect(x.manifest.attemptCoverage.missingAttemptFiles).toHaveLength(3);writeFileSync(f.dbPath+'-wal','late');expect(()=>x.assertUnchanged()).toThrow('SIDECAR');});
 it('reads the oldest JST day in a 48h window so a later unresolved attempt cannot revive the old success',()=>{const f=fixture(),dir=join(f.root,'.data/run-state/pricing-quote-attempts');mkdirSync(dir,{recursive:true});writeFileSync(join(dir,'2026-10-30.jsonl'),JSON.stringify({kind:'QUOTE_REQUEST_RESERVED_V1',source:'booking',propertySlug:'p0',stayDate:date,attemptAt:'2026-10-30T05:00:00Z'})+'\n');const x=captureObservedListingCanonicalInput({...f,asOf,policy,producerCodeSha256s:[digest('producer')],quarantine:[]});expect(x.artifact.days[0]!.commonProperties).toBe(2);expect(x.artifact.days[0]!.status).toBe('INSUFFICIENT_Y_ONLY');expect(x.manifest.attemptCoverage.from).toBe('2026-10-30');});
 it('default disabled publication performs no I/O and needs no strict fixed-product QUALITY flag',()=>{expect(recordNormalObservedListing({}, {root:'/missing',runId:'bad',reportPath:'bad',dbPath:'bad',mirrorExact:false})).toEqual({status:'DISABLED'});});

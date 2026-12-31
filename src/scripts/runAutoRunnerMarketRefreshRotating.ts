@@ -227,7 +227,9 @@ async function collectBookingLive(targets: readonly RotatingTarget[], debugPath:
         phase='CAPTURE_GATE';if(pageGuard)await pageGuard.prepareInformationRoutesBeforeNavigation();phase='GOTO';
         requireFutureStay(t.checkin, "booking", probeUrl);
         if(loopDiagnostics)loopDiagnostics['pagesStarted']=Number(loopDiagnostics['pagesStarted'])+1;
-        const resp = await page.goto(probeUrl, { waitUntil: "domcontentloaded", timeout: 35_000 });
+        const navigationTimeout=35_000;
+        initialLoad?.beginNavigation?.(navigationTimeout);
+        const resp = await page.goto(probeUrl, { waitUntil: "domcontentloaded", timeout: navigationTimeout });
         loaded = resp !== null; httpStatus = resp?.status() ?? 0;
         phase='BASELINE_WAIT';
         await page.waitForTimeout(5_000);
@@ -300,6 +302,12 @@ async function collectBookingLive(targets: readonly RotatingTarget[], debugPath:
       }
       finally {
         page.off('response',mainDocumentResponse);
+        // Separate protocol snapshot, taken before detaching the existing observer.
+        // Never clear a pending request or admit a row from these counters.
+        if(rateCellRecord&&documentObserver){
+          try{rateCellRecord['protocolPostFetch']=documentObserver.postFetchDiagnostics();}
+          catch{rateCellRecord['protocolPostFetch']=null;}
+        }
         await documentProof?.dispose().catch(()=>undefined);
         await documentObserver?.dispose().catch(()=>{pageGuard?.failInformationCleanup();});
         initialLoad?.dispose();

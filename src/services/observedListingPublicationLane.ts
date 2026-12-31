@@ -9,7 +9,7 @@ import {readBoundedStableFile as bounded} from './boundedStableFile';
 import {readRmsQuoteRequestSnapshot} from './rmsQuoteRequest';
 import {assertAcceptedTwoPersonProducer} from './twoPersonMarketAdmissionLane';
 import {historyWriterLockPath} from './freshHistoryToDbSync';
-import {captureObservedListingCanonicalInput} from './observedListingCanonicalInput';
+import {captureObservedListingCanonicalInput,marketDbCapacity} from './observedListingCanonicalInput';
 import {digest} from './marketRowPriceQuality';
 import {parseObservedListingPublicationConfig} from './observedListingConfig';
 export {parseObservedListingPublicationConfig} from './observedListingConfig';
@@ -25,7 +25,7 @@ export function observedListingFailureCode(error:unknown):string{
   const e=error as {code?:unknown;message?:unknown;status?:unknown};
   const codes:Record<string,string>={ENOENT:'FILE_MISSING',EACCES:'FILE_PERMISSION',EPERM:'FILE_PERMISSION',EIO:'FILE_IO',ENOSPC:'FILE_SPACE',EEXIST:'FILE_EXISTS',SQLITE_BUSY:'LOCK_BUSY',SQLITE_LOCKED:'LOCK_BUSY',ENOBUFS:'SUBPROCESS_OUTPUT_BUDGET'};
   if(typeof e?.code==='string'&&Object.hasOwn(codes,e.code))return codes[e.code]!;
-  const known=['LISTING_REPORT_TOTAL_BUDGET','LISTING_REPORT_FILE_BUDGET','LISTING_REPORT_BUDGET','LISTING_REPORT_RECEIPT_BINDING','STABLE_READ_SIZE','STABLE_READ_CHANGED','STABLE_READ_GREW_PAST_BUDGET','STABLE_READ_BUDGET','LISTING_TRACKED_REQUEST_LANE_REQUIRED','LISTING_NORMAL_EXACT_MIRROR_REQUIRED','LISTING_CONFIG_PIN','LISTING_PRODUCER_NOT_ACCEPTED','LISTING_FINAL_NORMAL_REPORT_REQUIRED','LISTING_RUN_LOCAL_PRODUCER_REQUIRED','LISTING_NORMAL_REQUEST_CHANGED','LISTING_NORMAL_REPORT_PIN','LISTING_RESERVATION_SCHEMA_OR_TIME','LISTING_HISTORY_LOCK_ALIAS','LISTING_SOURCE_CHANGED','LISTING_CANONICAL_CHANGED','LISTING_SOURCE_OR_SIDECAR_CHANGED','LISTING_PUBLICATION_TIME_OR_REQUEST_EXPIRED','LISTING_PRIOR_POINTER_UNVERIFIED','LISTING_PRIOR_COMPLETION_UNVERIFIED','LISTING_POINTER_CAS','LISTING_POINTER_READBACK','LISTING_OUTPUT_ALIAS','LISTING_OUTPUT_BUDGET','LISTING_IMMUTABLE_CONFLICT','LISTING_IMMUTABLE_READBACK','LISTING_POINTER_CHANGED_BEFORE_COMPLETION'];
+  const known=['LISTING_MARKET_DB_SIZE','LISTING_REPORT_TOTAL_BUDGET','LISTING_REPORT_FILE_BUDGET','LISTING_REPORT_BUDGET','LISTING_REPORT_RECEIPT_BINDING','STABLE_READ_SIZE','STABLE_READ_CHANGED','STABLE_READ_GREW_PAST_BUDGET','STABLE_READ_BUDGET','LISTING_TRACKED_REQUEST_LANE_REQUIRED','LISTING_NORMAL_EXACT_MIRROR_REQUIRED','LISTING_CONFIG_PIN','LISTING_PRODUCER_NOT_ACCEPTED','LISTING_FINAL_NORMAL_REPORT_REQUIRED','LISTING_RUN_LOCAL_PRODUCER_REQUIRED','LISTING_NORMAL_REQUEST_CHANGED','LISTING_NORMAL_REPORT_PIN','LISTING_RESERVATION_SCHEMA_OR_TIME','LISTING_HISTORY_LOCK_ALIAS','LISTING_SOURCE_CHANGED','LISTING_CANONICAL_CHANGED','LISTING_SOURCE_OR_SIDECAR_CHANGED','LISTING_PUBLICATION_TIME_OR_REQUEST_EXPIRED','LISTING_PRIOR_POINTER_UNVERIFIED','LISTING_PRIOR_COMPLETION_UNVERIFIED','LISTING_POINTER_CAS','LISTING_POINTER_READBACK','LISTING_OUTPUT_ALIAS','LISTING_OUTPUT_BUDGET','LISTING_IMMUTABLE_CONFLICT','LISTING_IMMUTABLE_READBACK','LISTING_POINTER_CHANGED_BEFORE_COMPLETION'];
   if(typeof e?.message==='string'&&known.includes(e.message))return e.message;
   if(Number.isInteger(e?.status))return 'SUBPROCESS_FAILED';
  }catch{}
@@ -65,7 +65,7 @@ export function recordNormalObservedListing(env:Record<string,string|undefined>,
   stage='POINTER';try{guard();cas();fd=openSync(temp,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);writeFileSync(fd,pointer);fsyncSync(fd);guard();cas();renameSync(temp,current);dirSync();if(!bounded(current,65536).equals(pointer))throw Error('LISTING_POINTER_READBACK');guard();}
   finally{if(fd!==undefined){try{if(existsSync(temp)){const a=lstatSync(temp),b=fstatSync(fd);if(a.dev===b.dev&&a.ino===b.ino)unlinkSync(temp);}}finally{closeSync(fd);}}}
   complete=()=>{if(!bounded(current,65536).equals(pointer))throw Error('LISTING_POINTER_CHANGED_BEFORE_COMPLETION');const b={schema:'OBSERVED_LISTING_PUBLICATION_COMPLETED_V1',publicationSha256:digest(body),artifactSha256:captured.artifact.artifactSha256,completedAt:new Date().toISOString(),status:'VERIFIED',snapshotVerifiedBeforeRelease:true,writerLockReleased:true};immutable('listing_completed_'+digest(body)+'.json',{...b,completionSha256:digest(b)},65536,()=>{if(!bounded(current,65536).equals(pointer))throw Error('LISTING_POINTER_CHANGED_BEFORE_COMPLETION');});};
-  result={status:'NORMAL_OBSERVED_LISTING_PUBLISHED' as const,evidenceKind:captured.artifact.evidenceKind,artifactSha256:captured.artifact.artifactSha256,sourceSnapshotSha256:captured.manifest.sourceSnapshotSha256,publicationSha256:digest(body),supportedDays:captured.artifact.days.filter(d=>d.eligible).length,priceAuthority:false};
+  result={status:'NORMAL_OBSERVED_LISTING_PUBLISHED' as const,marketDbCapacity:captured.marketDbCapacity,evidenceKind:captured.artifact.evidenceKind,artifactSha256:captured.artifact.artifactSha256,sourceSnapshotSha256:captured.manifest.sourceSnapshotSha256,publicationSha256:digest(body),supportedDays:captured.artifact.days.filter(d=>d.eligible).length,priceAuthority:false};
   const index=captured.broadIndex;
   if(index)completeBroad=()=>{
    const publicationSha256=digest(body),completedAt=new Date().toISOString();
@@ -100,6 +100,16 @@ export function recordNormalObservedListing(env:Record<string,string|undefined>,
 /** Publication diagnostics cannot change the already-final collector result. */
 export function recordNormalObservedListingDiagnostic(env:Record<string,string|undefined>,i:Parameters<typeof recordNormalObservedListing>[1],save:(result:Record<string,unknown>)=>void){
  let result:Record<string,unknown>;try{result=recordNormalObservedListing(env,i);}catch(error){return {status:'LISTING_PUBLICATION_BOUNDARY_UNVERIFIED',failureStage:'BOUNDARY',failureCode:observedListingFailureCode(error)};}
- if(result.status==='DISABLED')return result;try{save(result);return result;}catch{return {status:'LISTING_DIAGNOSTIC_SAVE_UNVERIFIED',publicationStatus:result.status};}
+ if(result.status==='DISABLED')return result;
+ // A failed publication should still reveal a near-full physical file. This is
+ // advisory metadata only, never a snapshot or an alternative price source.
+ if(!('marketDbCapacity' in result)&&i.dbPath===join(i.root,'.data/zao-market-intelligence.sqlite')){
+  try{
+   const file=lstatSync(i.dbPath);
+   if(file.isFile()&&file.nlink===1&&realpathSync(i.dbPath)===i.dbPath)
+    result={...result,marketDbCapacityAtFailure:marketDbCapacity(file.size)};
+  }catch{ /* Keep the original failure even when the DB metadata is unavailable. */ }
+ }
+ try{save(result);return result;}catch{return {status:'LISTING_DIAGNOSTIC_SAVE_UNVERIFIED',publicationStatus:result.status};}
 }
 

@@ -144,6 +144,10 @@ export async function readBookingMaterialRow(page:Page,blockId:string,v2=false){
   const price=role?.closest<HTMLElement>('.hprt-table-cell-price,td')??role;
   const selects=Array.from(e.querySelectorAll('select')).filter(node=>node.closest('tr')===e&&node.getBoundingClientRect().width>0&&node.getBoundingClientRect().height>0&&
     node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})&&!node.closest('[aria-hidden="true"],[hidden]'));
+  const quantities=Array.from(e.querySelectorAll('select'));
+  // A truncated prefix could omit the sole visible control after hidden
+  // placeholders and conceal a non-zero selection. Keep the bound explicit.
+  if(v2&&quantities.length>6)throw Error('QUANTITY_CONTROL_OVERFLOW');
   const one=selects.length===1?Array.from(selects[0]!.options).filter(o=>o.value==='1'):[];
   const option=one.length===1?one[0]:undefined;
   const enabled=!!option&&!option.disabled&&!option.closest('optgroup')?.disabled&&
@@ -155,7 +159,7 @@ export async function readBookingMaterialRow(page:Page,blockId:string,v2=false){
    taxDetails:Array.from(e.querySelectorAll('.hprt-table-cell-price .hptr-taxinfo-block')).filter(t=>t.getBoundingClientRect().width>0&&t.getBoundingClientRect().height>0).slice(0,6).map(t=>{const label=((t.querySelector('.hptr-taxinfo-label') as HTMLElement|null)?.innerText??'').trim(),all=(t as HTMLElement).innerText.trim();return {label:label.slice(0,51),details:(all.startsWith(label)&&label!==''?all.slice(label.length).trim():'').slice(0,1001)};}),
    oneRoomOptionText:v2?(option?.textContent??'').slice(0,4001):(Array.from(e.querySelectorAll('select option')).find(x=>(x as HTMLOptionElement).value==='1')?.textContent??'').slice(0,4001),
    oneRoomOptionEnabled:v2?enabled:Array.from(e.querySelectorAll('select option')).some(x=>(x as HTMLOptionElement).value==='1'&&!(x as HTMLOptionElement).disabled&&(x.closest('select') as HTMLSelectElement|null)?.disabled===false&&(x.closest('select')?.getBoundingClientRect().width??0)>0&&(x.closest('select')?.getBoundingClientRect().height??0)>0&&x.closest('select')?.getAttribute('aria-disabled')!=='true'&&!(x.closest('optgroup') as HTMLOptGroupElement|null)?.disabled),
-   selectedValues:Array.from(e.querySelectorAll('select')).slice(0,6).map(x=>(x as HTMLSelectElement).value),policyControlId:e.querySelector('.hprt-table-cell-conditions button[aria-controls]')?.getAttribute('aria-controls')??null,
+   selectedValues:quantities.slice(0,6).map(x=>x.value),policyControlId:e.querySelector('.hprt-table-cell-conditions button[aria-controls]')?.getAttribute('aria-controls')??null,
    roomHref:anchor.getAttribute('href'),roomControls:anchor.getAttribute('aria-controls')};
  },{id:blockId.split('_')[0]!,v2});
 }
@@ -168,7 +172,7 @@ export async function readBookingHeaderSnapshot(page:Page){
   dateFields.push({id,count,visible,text:visible?(await f.innerText({timeout:2000})).slice(0,181):'',aria:visible?(await f.getAttribute('aria-label'))?.slice(0,181)??null:null,
    title:visible?(await f.getAttribute('title'))?.slice(0,181)??null:null,times,unapprovedEmbeddedState:visible?await f.evaluate(e=>e.hasAttribute('data-date')||e.querySelector('input,select,[data-date]')!==null):true});
  }
- return {dateCount,partyCount,dateVisible:await date.isVisible(),partyVisible:await party.isVisible(),dateText:await date.innerText({timeout:2000}),dateAria:await date.getAttribute('aria-label'),expanded:await date.getAttribute('aria-expanded'),party:await party.getAttribute('aria-label'),signedOutControlVisible:await login.count()===1&&await login.isVisible(),dateFields};
+ return {dateCount,partyCount,dateVisible:await date.isVisible(),partyVisible:await party.isVisible(),dateText:await date.innerText({timeout:2000}),dateAria:await date.getAttribute('aria-label'),expanded:await date.getAttribute('aria-expanded'),party:await party.getAttribute('aria-label'),partyText:await party.innerText({timeout:2000}),signedOutControlVisible:await login.count()===1&&await login.isVisible(),dateFields};
 }
 
 // Only an explicitly year-bearing visible-control label proves the year. Never
