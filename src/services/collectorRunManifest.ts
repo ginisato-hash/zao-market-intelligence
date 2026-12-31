@@ -9,7 +9,7 @@
 //
 // No I/O, no network.
 
-import type { MarketObservationRow } from "./marketObservationSchema";
+import { buildObservationHash, hashRawEvidence, type MarketObservationRow } from "./marketObservationSchema";
 
 export interface RunManifest {
   runId: string;
@@ -79,23 +79,37 @@ function retryDuplicateKey(row: MarketObservationRow): string {
 export interface DuplicateSuppressionResult {
   kept: MarketObservationRow[];
   suppressedCount: number;
+  conflicts: { observationId: string; candidates: MarketObservationRow[] }[];
 }
 
-// Keeps the FIRST occurrence per key within the given row list (a single
-// run's output) — a later retry attempt inside the same run never overwrites
-// or duplicates the earlier one.
+// Identical retries keep their first observation. Conflicting facts for one
+// product share a single UNKNOWN row. Keep both originals in the local manifest.
 export function suppressRetryDuplicates(rows: readonly MarketObservationRow[]): DuplicateSuppressionResult {
-  const seen = new Set<string>();
+  const groups = new Map<string, MarketObservationRow[]>();
   const kept: MarketObservationRow[] = [];
+  const conflicts: DuplicateSuppressionResult["conflicts"] = [];
   let suppressedCount = 0;
   for (const row of rows) {
     const key = retryDuplicateKey(row);
-    if (seen.has(key)) {
-      suppressedCount += 1;
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
+  for (const group of groups.values()) {
+    const first = group[0]!;
+    const hashes = new Set(group.map(row => buildObservationHash(row)));
+    suppressedCount += group.length - hashes.size;
+    if (hashes.size === 1) {
+      kept.push(first);
       continue;
     }
-    seen.add(key);
-    kept.push(row);
+    conflicts.push({ observationId: first.observationId, candidates: group });
+    const unknown: MarketObservationRow = {
+      ...first, observedPrice: null, availabilityStatus: "UNKNOWN", sourceQuality: "LOW",
+      inventoryCount: null, inventoryCountSemantics: "UNKNOWN", inventoryScope: "UNKNOWN",
+      rawEvidenceHash: hashRawEvidence(JSON.stringify(group.map(row => row.rawEvidenceHash)))
+    };
+    kept.push({ ...unknown, observationHash: buildObservationHash(unknown) });
   }
-  return { kept, suppressedCount };
+  return { kept, suppressedCount, conflicts };
 }
