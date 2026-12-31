@@ -1,12 +1,12 @@
 {
-  "generated_at_jst": "2027-01-01T01:10:05+09:00",
-  "latest_collected_at_jst": "2027-01-01T00:00:00+09:00",
-  "history_rows_total": 104435,
-  "latest_observation_rows": 13034,
-  "unified_rows": 6892,
-  "unified_rows_before_retention": 10606,
+  "generated_at_jst": "2027-01-01T03:10:05+09:00",
+  "latest_collected_at_jst": "2027-01-01T02:00:06+09:00",
+  "history_rows_total": 104481,
+  "latest_observation_rows": 13043,
+  "unified_rows": 6901,
+  "unified_rows_before_retention": 10615,
   "distinct_properties": 28,
-  "distinct_checkins": 385,
+  "distinct_checkins": 386,
   "sources_included": [
     "booking",
     "jalan",
@@ -62,40 +62,40 @@
   "dropped_past_period_keys_count": 12,
   "dropped_past_rows_count": 3714,
   "availability_breakdown": {
-    "total": 2192,
-    "available": 188,
+    "total": 2193,
+    "available": 204,
     "sold_out": 0,
     "not_found": 0,
-    "excluded": 2004,
+    "excluded": 1989,
     "ota_unavailable_rate": 0,
-    "data_missing_rate": 0.9142,
-    "data_reliability_rate": 0.0858
+    "data_missing_rate": 0.907,
+    "data_reliability_rate": 0.093
   },
-  "monitoring_only_rows": 4700,
+  "monitoring_only_rows": 4708,
   "availability_rate_policy": "D+1..90 JST only; ota_unavailable_rate=sold_out/(available+sold_out); data_missing_rate=(not_found+failed+excluded)/total; not_found/failed/excluded never counted as sold_out",
   "retained_availability_breakdown": {
-    "total": 6892,
-    "available": 188,
+    "total": 6901,
+    "available": 204,
     "sold_out": 0,
     "not_found": 0,
-    "excluded": 6704,
+    "excluded": 6697,
     "ota_unavailable_rate": 0,
-    "data_missing_rate": 0.9727,
-    "data_reliability_rate": 0.0273
+    "data_missing_rate": 0.9704,
+    "data_reliability_rate": 0.0296
   },
   "display_price_quality": {
-    "csv_sha256": "06f1a778edb315c8b899537607589567873c1dfeea78cef803748910a926ce96",
-    "as_of": "2027-01-01T01:10:05+09:00",
+    "csv_sha256": "f40333a111aa539b61b35312203ded0e99f657c561855e38d05cf1189b135e45",
+    "as_of": "2027-01-01T03:10:05+09:00",
     "policy": "D+1..90 JST; both observations within 48h of export; latest attempt wins; directional display only; direct A/A pressure and gap only",
     "sample_unit": "property_stay_date",
-    "scope_rows": 2192,
-    "priced_rows": 188,
+    "scope_rows": 2193,
+    "priced_rows": 204,
     "high": 0,
-    "directional_or_probable": 188
+    "directional_or_probable": 204
   },
-  "price_movement_rows": 12151,
+  "price_movement_rows": 12159,
   "dp_pressure_rows": 0,
-  "price_movement_own_property_rows": 12191,
+  "price_movement_own_property_rows": 12193,
   "price_movement_latest_collected_at_jst": "",
   "dp_pressure_latest_collected_at_jst": "",
   "price_movement_policy": "D+1..90 JST; both observations within 48h of export; latest attempt wins; directional display only; direct A/A pressure and gap only",
@@ -137,7 +137,7 @@
     {
       "property": "kiraku",
       "coverage_30d": 1,
-      "coverage_90d": 0.9889,
+      "coverage_90d": 1,
       "status": "warning"
     }
   ],
