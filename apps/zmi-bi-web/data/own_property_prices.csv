@@ -708,8 +708,8 @@ date,checkin,property_key,property_name,source,own_price_min,own_price_median,ow
 2026-12-31,2027-01-14,kiraku,ホテル喜らく,booking,,,,excluded_single_room,assumed_room_only,low,warning,2026-12-31T12:00:04+09:00,excluded,99faed4ee4290d7a6ae8f8c51ab2ce35db730024fda5690b715006852a0aa47c
 2026-12-31,2027-01-14,miuraya,三浦屋,booking,,,,confirmed_two_person_standard_room,assumed_room_only,low,warning,2026-12-31T14:00:05+09:00,directional,e0bb67d715fa7f2889d8fa6a2f7533b21181181cae1362b920aa832c7f698472
 2026-12-31,2027-01-15,kiraku,ホテル喜らく,booking,,,,confirmed_two_person_standard_room,assumed_room_only,low,warning,2026-12-31T14:00:05+09:00,directional,6d72900efead00353214f8fd066957ca91b3a6eaac8c5529b44dda5274ac21ed
-2026-12-24,2027-01-15,miuraya,三浦屋,booking,,,,confirmed_two_person_standard_room,assumed_room_only,low,warning,2026-12-24T06:00:06+09:00,outside_freshness,24db09f9828714c87b6101f44093df1a76504cf0d26db15581eb971f260edc42
-2026-12-23,2027-01-16,kiraku,ホテル喜らく,booking,,,,excluded_family_or_suite_room,assumed_room_only,low,warning,2026-12-23T18:00:05+09:00,excluded,53fb6009e5912575c0e0e67e5b99a7e52253eb24883ddd1a8892e135d811e819
+2026-12-31,2027-01-15,miuraya,三浦屋,booking,,,,confirmed_two_person_standard_room,assumed_room_only,low,warning,2026-12-31T16:00:06+09:00,directional,a5e82f3cc3cbf3ffe1f20e63ecc33953cbada8dbdedfce40fe4d73249514aa12
+2026-12-31,2027-01-16,kiraku,ホテル喜らく,booking,,,,excluded_single_room,assumed_room_only,low,warning,2026-12-31T16:00:06+09:00,excluded,5cbc5f65d81bb4e65f41f2d559f02749b96d6139dbf748314e6154bef0ee1ba7
 2026-12-31,2027-01-16,kiraku,ホテル喜らく,jalan,,,,unknown_room_basis,confirmed_room_only,low,warning,2026-12-31T09:00:06+09:00,excluded,318546cdb7d0693706cecfb96c4063f370ef1b80defe5957a90ab160713770a3
 2026-12-22,2027-01-16,miuraya,三浦屋,booking,,,,unknown_room_basis,assumed_room_only,low,warning,2026-12-22T04:00:05+09:00,excluded,865cbe55f4a149fd824e2524f31463a198c68e86b91285762bd7cd173c0f0f08
 2026-10-14,2027-01-16,miuraya,三浦屋,jalan,,,,unknown_room_basis,unknown_meal_basis,low,warning,2026-10-14T16:00:00+09:00,excluded,0913acd59d12bce283385bd7784081e2f230cba5563833315505d6c50d242cec
