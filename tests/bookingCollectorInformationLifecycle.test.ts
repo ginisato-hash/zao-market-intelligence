@@ -139,8 +139,8 @@ async function runFreshLoadFixture(mode:WaitCase|'precheck-triplet'|'delayed-bas
  async finishReadOnlyInformation(){if(mode==='unmatched-final'&&!this.finalInjected&&fixturePage.isClosed()){this.finalInjected=true;(this as any).informationRequestSeen({method:()=> 'GET',resourceType:()=> 'xhr',isNavigationRequest:()=>false});}await super.finishReadOnlyInformation();}}
  const readiness=mode==='timeout'?()=>({waitForFreshQuiet:async()=>{barrierEntries++;return {status:'TIMED_OUT_NO_INFORMATION'};},finishQuietHandoff:()=>false,dispose:()=>{}}):mode==='without-barrier'?()=>({waitForFreshQuiet:async()=>({status:'QUIET_BEFORE_INFORMATION'}),finishQuietHandoff:()=>true,dispose:()=>{}}):(page:any)=>{const b=observeBookingInitialLoad(page);return {...b,beginNavigation:(ms:number)=>b.beginNavigation(mode==='exhausted'?1:ms),waitForFreshQuiet:async()=>{barrierEntries++;return b.waitForFreshQuiet();}};};
  const collect=actualCollector({launchOwnedBookingBrowser:launch,ownedBookingBrowserStatus,terminateOwnedBookingBrowser,USER_AGENT:'synthetic-agent',observeBookingInitialLoad:readiness,
-  observeBookingCurrentDocument:async(page:Parameters<typeof observeBookingCurrentDocument>[0])=>{
-   const observer=await observeBookingCurrentDocument(page);
+  observeBookingCurrentDocument:async(...args:Parameters<typeof observeBookingCurrentDocument>)=>{
+   const observer=await observeBookingCurrentDocument(...args);
    return mode!=='exhausted'?observer:{...observer,postFetchDiagnostics:()=>({started:1,finished:1,withHeaders:1,pending:0})};
   },
   createAnonymousBookingCaptureContext:async(b:Browser,agent:string)=>{
@@ -227,7 +227,8 @@ it('the actual collector waits once for delayed baseline traffic, then reads bot
  const r=await runFreshLoadFixture('precheck-triplet');
  expect([r.rows.length,r.documents,r.reservations,r.baselinePosts,r.barrierEntries,r.armed]).toEqual([2,2,2,6,2,2]);
  for(const c of r.captures)expect(c).toMatchObject({cells:1,initialLoadHandoffVerified:true,informationRequestRefused:false,
-  protocolPostFetch:{scope:'PAGE_SESSION_POST_FETCH_DIAGNOSTIC_ONLY',started:3,finished:3,pending:0,overflow:false},
+  protocolPostFetch:{scope:'PAGE_SESSION_POST_FETCH_DIAGNOSTIC_ONLY',started:3,finished:3,pending:0,overflow:false,
+   currentDocument:{schema:'CDP_POST_FETCH_PHASES_V1',withinBounds:true,start:'III',end:'DDD',outcome:'FFF'}},
   initialLoadReadiness:{status:'QUIET_BEFORE_INFORMATION',pendingRequests:0,initialDiagnostics:{drain:{pendingAtStart:3,pendingAtEnd:0}}}});
 },30000);
 it('waits for a fresh passive window after screenshots; delayed baseline POST never enters the information guard',async()=>{const r=await runFreshLoadFixture('delayed-baseline');expect(r.rows).toHaveLength(2);expect(r.documents).toBe(2);expect(r.baselinePosts).toBe(2);expect(r.barrierEntries).toBe(2);expect(r.captures.every(c=>c.cells===1&&c.informationRequestRefused===false&&c.pageFinalBlockStateVerified===true)).toBe(true);expect(r.captures.every(c=>(c.initialLoadReadiness as any).status==='QUIET_BEFORE_INFORMATION')).toBe(true);},30000);
@@ -344,9 +345,9 @@ it.each(['202-later-403','202-later-429','202-captcha'] as const)('current200 pr
 
 it('a stalled native document proof returns a finite sticky STOP and still reaches owned process termination',async()=>{
  const started=Date.now(),r=await runCaptureEntryFixture('document-protocol-stall'),c=r.captures[0]!;
- expect(Date.now()-started).toBeLessThan(7000);expect(r.captureCalls).toBe(0);expect(c.currentDocumentHttpProof.status).toBe('CHANGED');expect(c.pageFinalBlockStateVerified).toBe(false);expect(r.loop.status).toBe('STOPPED');expect(r.browserStatuses).toEqual([expect.objectContaining({owned:true,processExited:true,serverClosed:true,clientDisconnected:true})]);
+ expect(Date.now()-started).toBeLessThan(7000);expect(r.captureCalls).toBe(0);expect(c.currentDocumentHttpProof.status).toBe('CHANGED');expect(c.protocolPostFetch?.currentDocument).toBeUndefined();expect(c.pageFinalBlockStateVerified).toBe(false);expect(r.loop.status).toBe('STOPPED');expect(r.browserStatuses).toEqual([expect.objectContaining({owned:true,processExited:true,serverClosed:true,clientDisconnected:true})]);
 },10000);
 
 it('root replacement during quiet/arm is fenced before the first information interaction or capture publication',async()=>{
- const r=await runCaptureEntryFixture('quiet-document-replaced'),c=r.captures[0]!;expect(r.captureCalls).toBe(1);expect(c.status).toBe('CAPTURE_FAILED');expect(c.capturePath).toBeUndefined();expect(c.currentDocumentHttpProof.status).toBe('CHANGED');expect(c.pageFinalBlockStateVerified).toBe(false);expect(r.loop.status).toBe('STOPPED');
+ const r=await runCaptureEntryFixture('quiet-document-replaced'),c=r.captures[0]!;expect(r.captureCalls).toBe(1);expect(c.status).toBe('CAPTURE_FAILED');expect(c.capturePath).toBeUndefined();expect(c.currentDocumentHttpProof.status).toBe('CHANGED');expect(c.protocolPostFetch?.currentDocument).toBeUndefined();expect(c.pageFinalBlockStateVerified).toBe(false);expect(r.loop.status).toBe('STOPPED');
 },10000);

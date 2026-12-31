@@ -84,7 +84,63 @@ it('aborts passive waiting on a guard stop without clearing requests',async()=>{
  const {p,b,r}=fixture();b.beginNavigation(35000);p.emit('request',r);
  let clear=true;const pending=expect(b.drainBeforeInformation(()=>clear)).rejects.toThrow('INITIAL_DRAIN_INTERRUPTED');
  clear=false;await vi.advanceTimersByTimeAsync(50);await pending;
+ p.emit('requestfinished',r);clear=true;
+ expect((await b.waitForFreshQuiet()).status).toBe('UNVERIFIED_NO_INFORMATION');
  expect(b.finishQuietHandoff()).toBe(false);
+});
+it('distinguishes three long-lived POSTs from three replacements even at the same clock tick',async()=>{
+ for(const replaced of [false,true]){
+  const {p,b}=fixture();
+  const req=()=>({method:()=> 'POST',resourceType:()=> 'fetch',url:()=>{throw Error('URL_NOT_ALLOWED');},debug:'PRIVATE_VALUE'});
+  const initial=[req(),req(),req()];
+  b.beginNavigation(35000);
+  for(const r of initial)p.emit('request',r);
+  p.emit('response',{request:()=>initial[0]});
+  await vi.advanceTimersByTimeAsync(13000);
+  const wait=b.drainBeforeInformation(()=>true);
+  if(replaced){
+   for(const r of initial){p.emit('requestfinished',r);p.emit('request',req());}
+  }else p.emit('response',{request:()=>initial[1]});
+  await vi.advanceTimersByTimeAsync(replaced?50:22000);
+  expect(await wait).toBe(true);
+  const result=b.waitForFreshQuiet();
+  await vi.advanceTimersByTimeAsync(5000);
+  const actual=await result;
+  expect(actual).toMatchObject({status:'TIMED_OUT_NO_INFORMATION',pendingRequests:3,
+    pendingByPhaseAndType:{'POST.fetch.baseline':3},initialDiagnostics:{
+     drain:{pendingAtStart:3,pendingAtEnd:3},
+     cohorts:{fromDrainStart:replaced?0:3,addedDuringDrain:replaced?3:0,addedBeforeQuiet:0,addedDuringQuiet:0,
+      originalWithHeadersAtStart:replaced?0:1,originalWithHeadersLater:replaced?0:1,originalWithoutHeaders:replaced?0:1}}});
+  expect(JSON.stringify(actual)).not.toContain('PRIVATE_VALUE');
+  expect(b.finishQuietHandoff()).toBe(false);
+  vi.useRealTimers();
+ }
+});
+it('keeps requests arriving between drain and quiet separate from those arriving during quiet',async()=>{
+ const {p,b}=fixture();
+ b.beginNavigation(35000);
+ expect(await b.drainBeforeInformation(()=>true)).toBe(false);
+ const req=()=>({method:()=> 'POST',resourceType:()=> 'fetch'});
+ p.emit('request',req());
+ const ready=b.waitForFreshQuiet();
+ p.emit('request',req());
+ await vi.advanceTimersByTimeAsync(5000);
+ expect(await ready).toMatchObject({status:'TIMED_OUT_NO_INFORMATION',pendingRequests:2,
+  pendingByPhaseAndType:{'POST.fetch.baseline':1,'POST.fetch.duringQuiet':1},
+  initialDiagnostics:{cohorts:{fromDrainStart:0,addedDuringDrain:0,addedBeforeQuiet:1,addedDuringQuiet:1}}});
+ expect(b.finishQuietHandoff()).toBe(false);
+});
+it('permits real settlement during quiet only after a new unbroken 500ms interval',async()=>{
+ const {p,b,r}=fixture();b.beginNavigation(1000);p.emit('request',r);
+ const wait=b.drainBeforeInformation(()=>true);
+ await vi.advanceTimersByTimeAsync(1000);await wait;
+ let done=false;const result=b.waitForFreshQuiet().then(value=>{done=true;return value;});
+ await vi.advanceTimersByTimeAsync(4000);p.emit('requestfinished',r);
+ await vi.advanceTimersByTimeAsync(499);expect(done).toBe(false);
+ await vi.advanceTimersByTimeAsync(1);
+ expect(await result).toMatchObject({status:'QUIET_BEFORE_INFORMATION',pendingRequests:0,
+  initialDiagnostics:{cohorts:{fromDrainStart:0,addedBeforeQuiet:0,addedDuringQuiet:0,addedDuringDrain:0}}});
+ expect(b.finishQuietHandoff()).toBe(true);
 });
 it('new traffic cannot keep the first drain alive or escape the arm barrier',async()=>{
  const {p,b,r}=fixture();b.beginNavigation(35000);p.emit('request',r);
@@ -104,3 +160,24 @@ it('rejects unknown event order and an excessive load budget',async()=>{for(cons
 it('disposal removes listeners and cannot manufacture a quiet result',async()=>{const {p,b}=fixture();b.dispose();expect(['request','requestfinished','requestfailed'].map(n=>p.listenerCount(n))).toEqual([0,0,0]);expect((await b.waitForFreshQuiet()).status).toBe('UNVERIFIED_NO_INFORMATION');});
 it('hands off a quiet snapshot once, removing the initial observer only after validation',async()=>{const {p,b}=fixture();const result=b.waitForFreshQuiet();await vi.advanceTimersByTimeAsync(500);expect((await result).status).toBe('QUIET_BEFORE_INFORMATION');expect(b.finishQuietHandoff()).toBe(true);expect(b.finishQuietHandoff()).toBe(false);expect(['request','requestfinished','requestfailed'].map(n=>p.listenerCount(n))).toEqual([0,0,0]);});
 it('traffic after quiet but before the installed guard invalidates the handoff even when it settles',async()=>{const {p,b,r}=fixture();const result=b.waitForFreshQuiet();await vi.advanceTimersByTimeAsync(500);expect((await result).status).toBe('QUIET_BEFORE_INFORMATION');p.emit('request',r);p.emit('requestfinished',r);expect(b.finishQuietHandoff()).toBe(false);});
+it('accounts for the same original, replaced, failed and still open requests at the quiet boundary',async()=>{
+ const {p,b,r}=fixture();const a={},x={},y={},z={};
+ b.beginNavigation(1000);
+ p.emit('request',r);p.emit('request',a);
+ const wait=b.drainBeforeInformation(()=>true);
+ p.emit('requestfailed',r);p.emit('request',x);
+ await vi.advanceTimersByTimeAsync(1000);await wait;
+ p.emit('request',y);p.emit('requestfinished',a);
+ const ready=b.waitForFreshQuiet();
+ p.emit('requestfailed',x);p.emit('request',z);p.emit('requestfinished',y);
+ await vi.advanceTimersByTimeAsync(5000);
+ const result=await ready;
+ p.emit('requestfinished',z);
+ expect(result).toMatchObject({status:'TIMED_OUT_NO_INFORMATION',pendingRequests:1,initialDiagnostics:{cohorts:{
+  accounted:true,fromDrainStart:0,addedDuringQuiet:1,turnover:{
+   fromDrainStart:{started:2,finished:1,failed:1},addedDuringDrain:{started:1,finished:0,failed:1},
+   addedBeforeQuiet:{started:1,finished:1,failed:0},addedDuringQuiet:{started:1,finished:0,failed:0}
+  }
+ }}});
+ expect(b.finishQuietHandoff()).toBe(false);
+});

@@ -23,6 +23,7 @@ import { readComparisonBaseline } from '../services/bookingComparisonBaseline';
 import {observeBookingCurrentDocument} from '../services/bookingCurrentDocument';
 import {bookingPrimaryLiveGates,enabledCollectionTargets,optionalSecondaryCollection} from '../services/bookingPrimaryCollection';
 import {beginNormalCurvePublication,normalCurveAttempt,finishNormalCurvePublication,closeNormalCurvePublication} from '../services/twoPersonCurvePublicationLane';
+import {serializeCollectorJson} from '../services/observedListingReportBudget';
 import {recordNormalObservedListingDiagnostic} from '../services/observedListingPublicationLane';
 import {readCaptureTwoPersonPanel,recordTwoPersonMarketAdmission} from '../services/twoPersonMarketAdmissionLane';
 import {rotatingCollectorClock} from '../services/rotatingCollectorClock';
@@ -108,7 +109,7 @@ const DEMAND_CONFIG: RotatingDemandConfig = {
   ]
 };
 
-function writeJson(path: string, value: unknown): void { writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, "utf8"); }
+function writeJson(path: string, value: unknown): void { writeFileSync(path, serializeCollectorJson(value), "utf8"); }
 
 // Most-recent collected_at per (source|slug|checkin) for 24h cooldown.
 function readLastCollectedAt(): Map<string, string> {
@@ -205,7 +206,7 @@ async function collectBookingLive(targets: readonly RotatingTarget[], debugPath:
       let comparisonBaselineSamples: number | null = null;
       let firstComparisonText: { pageTitle: string; bodyText: string } | null = null;
       let loaded = false; let httpStatus = 0; let finalUrl = probeUrl; let pageTitle = ""; let bodyText = ""; let error = "";
-      const documentObserver=rateCellSink!==undefined?await observeBookingCurrentDocument(page):null;
+      const documentObserver=rateCellSink!==undefined?await observeBookingCurrentDocument(page,initialLoad?.observationPhase):null;
       let documentProof:Awaited<ReturnType<NonNullable<typeof documentObserver>['bind']>>=null;
       let documentProofState:'NOT_MEASURED'|'BOUND_200'|'UNVERIFIED'|'CHANGED'='NOT_MEASURED';
       // Closed diagnostics only: do not retain request URLs, page text or errors.

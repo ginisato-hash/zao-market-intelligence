@@ -1,45 +1,74 @@
 import type {Page} from 'playwright';
+import type {ObservationPhase} from './bookingInitialLoadBarrier';
 import {bookingServedTuple} from './bookingProductObservability';
 
 // Diagnostic only. Network ids are scoped to this session. They never grant
 // completion to Playwright requests, even when the aggregate counts match.
-function observeInitialPostFetch(session:import('playwright').CDPSession,mainFrame:()=>string|null){
- const open=new Map<string,{loader:string|null;headers:boolean}>();
+function observeInitialPostFetch(session:import('playwright').CDPSession,mainFrame:()=>string|null,phase?:()=>ObservationPhase){
+ // Each row represents one observed POST leg. Reuse of the same protocol id
+ // supersedes the old leg. Identifiers never leave this map. A phase is the
+ // local receipt of a protocol event, never a wire time or a guard input.
+ type Outcome='finished'|'failed'|'canceled'|'failedUnknownCancel'|'superseded'|'pending';
+ type Leg={loader:string|null;start:ObservationPhase;header:ObservationPhase|null;end:ObservationPhase|null;outcome:Outcome};
+ const open=new Map<string,Leg>(),legs:Leg[]=[];
  let started=0,finished=0,failed=0,superseded=0,overflow=false;
+ const current=():ObservationPhase=>{
+  try{return phase?.()??'initial';}catch{overflow=true;return 'initial';}
+ };
+ const terminal=(id:string,outcome:Exclude<Outcome,'pending'>)=>{
+  const leg=open.get(id);
+  if(!leg)return false;
+  leg.end=current();leg.outcome=outcome;open.delete(id);
+  return true;
+ };
  const start=(e:{requestId:string;type?:string;request:{method:string};frameId?:string;loaderId:string})=>{
   // Redirects can reuse an id. Do not count the earlier leg as completed.
-  if(open.delete(e.requestId))superseded++;
+  if(terminal(e.requestId,'superseded'))superseded++;
   if(e.request.method!=='POST'||e.type!=='Fetch')return;
   if(started>=1000||!e.requestId||e.requestId.length>256){overflow=true;return;}
   started++;
   const loader=e.frameId===mainFrame()&&e.loaderId&&e.loaderId.length<=256?e.loaderId:null;
-  open.set(e.requestId,{loader,headers:false});
+  const leg:Leg={loader,start:current(),header:null,end:null,outcome:'pending'};
+  open.set(e.requestId,leg);legs.push(leg);
  };
- const headers=(e:{requestId:string})=>{const p=open.get(e.requestId);if(p)p.headers=true;};
- const done=(e:{requestId:string})=>{if(open.delete(e.requestId))finished++;};
- const failure=(e:{requestId:string})=>{if(open.delete(e.requestId))failed++;};
+ const headers=(e:{requestId:string})=>{const p=open.get(e.requestId);if(p)p.header??=current();};
+ const done=(e:{requestId:string})=>{if(terminal(e.requestId,'finished'))finished++;};
+ const failure=(e:{requestId:string;canceled?:boolean})=>{
+  if(terminal(e.requestId,e.canceled===true?'canceled':e.canceled===false?'failed':'failedUnknownCancel'))failed++;
+ };
  session.on('Network.requestWillBeSent',start);session.on('Network.responseReceived',headers);
  session.on('Network.loadingFinished',done);session.on('Network.loadingFailed',failure);
  return {
   snapshot(loader:string|null){
    let boundMain=0,otherMain=0,unknownOrChild=0,withHeaders=0;
    for(const p of open.values()){
-    if(p.headers)withHeaders++;
+    if(p.header!==null)withHeaders++;
     if(!p.loader||!loader)unknownOrChild++;else if(p.loader===loader)boundMain++;else otherMain++;
    }
+   // One character per leg in start order in each column. At most 4,000
+   // characters per page. Only the loader bound to the visible document.
+   const codes={initial:'I',draining:'D',recheck:'R',quiet:'Q',afterQuiet:'A'} as const;
+   const outcome={finished:'F',failed:'E',canceled:'C',failedUnknownCancel:'U',superseded:'S',pending:'P'} as const;
+   const main=loader&&phase?legs.filter(x=>x.loader===loader):null;
+   const currentDocument=main?{schema:'CDP_POST_FETCH_PHASES_V1',withinBounds:!overflow,
+    start:main.map(x=>codes[x.start]).join(''),
+    firstHeaders:main.map(x=>x.header?codes[x.header]:'-').join(''),
+    end:main.map(x=>x.end?codes[x.end]:'-').join(''),
+    outcome:main.map(x=>outcome[x.outcome]).join('')}:null;
    return {scope:'PAGE_SESSION_POST_FETCH_DIAGNOSTIC_ONLY',started,finished,failed,superseded,overflow,
+    ...(currentDocument?{currentDocument}:{}),
     pending:open.size,boundMain,otherMain,unknownOrChild,withHeaders};
   },
   dispose(){
    session.off('Network.requestWillBeSent',start);session.off('Network.responseReceived',headers);
-   session.off('Network.loadingFinished',done);session.off('Network.loadingFailed',failure);open.clear();
+   session.off('Network.loadingFinished',done);session.off('Network.loadingFailed',failure);open.clear();legs.length=0;
   }
  };
 }
 
 /** Browser-protocol metadata only. No page-script timing value grants HTTP authority.
  * URLs, frame/loader/node identities remain bounded in RAM and are never evidence fields. */
-export async function observeBookingCurrentDocument(page:Page){
+export async function observeBookingCurrentDocument(page:Page,phase?:()=>ObservationPhase){
  const bounded=async<T>(pending:Promise<T>,ms=1000)=>{let timer:ReturnType<typeof setTimeout>|undefined;try{return await Promise.race([pending,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('DOCUMENT_PROTOCOL_TIMEOUT')),ms);})]);}finally{if(timer)clearTimeout(timer);}};
  const session=await bounded(page.context().newCDPSession(page));
  const responses:Array<{frame:string;loader:string;status:number;url:string}>=[];
@@ -50,8 +79,8 @@ export async function observeBookingCurrentDocument(page:Page){
   if(responses.length>=16){overflow=true;return;}
   responses.push({frame:e.frameId,loader:e.loaderId,status:e.response.status,url:e.response.url});
  };
- const posts=observeInitialPostFetch(session,()=>mainFrameId);
- let boundLoader:string|null=null;
+ const posts=observeInitialPostFetch(session,()=>mainFrameId,phase);
+ let boundLoader:string|null=null,bindingFailed=false;
  session.on('Network.responseReceived',received);
  try{await bounded((async()=>{await session.send('Page.enable');mainFrameId=(await session.send('Page.getFrameTree')).frameTree.frame.id;await session.send('Network.enable');})());}catch{posts.dispose();session.off('Network.responseReceived',received);await bounded(session.detach(),200).catch(()=>undefined);throw Error('DOCUMENT_PROTOCOL_UNAVAILABLE');}
  const url=(s:string)=>{const u=new URL(s);u.hash='';return u.href;};
@@ -68,9 +97,20 @@ export async function observeBookingCurrentDocument(page:Page){
  };
  const read=()=>bounded(snapshot());
  return {postFetchDiagnostics:()=>posts.snapshot(boundLoader),async bind(input:{propertySlug:string;checkin:string;checkout:string}){
+  boundLoader=null;
+  if(bindingFailed)return null;
   let original:Awaited<ReturnType<typeof read>>;try{original=await read();}catch{return null;}
   if(bookingServedTuple(original.url,input.propertySlug,input.checkin,input.checkout)===null)return null;
   boundLoader=original.loader;
-  return {responseStatus:200 as const,async assertUnchanged(){const next=await read();if(next.frame!==original.frame||next.loader!==original.loader||next.url!==original.url||next.document!==original.document||next.element!==original.element)throw Error('CURRENT_DOCUMENT_CHANGED');},dispose:async()=>{}};
+  return {responseStatus:200 as const,async assertUnchanged(){
+   try{
+    const next=await read();
+    if(bindingFailed||next.frame!==original.frame||next.loader!==original.loader||next.url!==original.url||next.document!==original.document||next.element!==original.element)throw Error('CURRENT_DOCUMENT_CHANGED');
+   }catch(error){
+    // A previously valid loader cannot identify the current document after
+    // a failed fence, even if the protocol later resumes or the URL returns.
+    boundLoader=null;bindingFailed=true;throw error;
+   }
+  },dispose:async()=>{}};
  },async dispose(){if(closed)return;closed=true;posts.dispose();boundLoader=null;responses.length=0;session.off('Network.responseReceived',received);await bounded(session.detach(),200);}};
 }
