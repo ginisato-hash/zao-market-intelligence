@@ -1,5 +1,5 @@
 {
-  "generated_at_jst": "2027-01-01T14:37:51+09:00",
+  "generated_at_jst": "2027-01-01T15:10:05+09:00",
   "latest_collected_at_jst": "2027-01-01T14:35:50+09:00",
   "history_rows_total": 104800,
   "latest_observation_rows": 13087,
@@ -85,7 +85,7 @@
   },
   "display_price_quality": {
     "csv_sha256": "de7005f063936861056d1f44482d2c7b9628046bcd4a30864d801e3743a5043e",
-    "as_of": "2027-01-01T14:37:51+09:00",
+    "as_of": "2027-01-01T15:10:05+09:00",
     "policy": "D+1..90 JST; both observations within 48h of export; latest attempt wins; directional display only; direct A/A pressure and gap only",
     "sample_unit": "property_stay_date",
     "scope_rows": 2193,
