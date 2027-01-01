@@ -1,12 +1,12 @@
 {
-  "generated_at_jst": "2027-01-02T01:10:05+09:00",
-  "latest_collected_at_jst": "2027-01-02T00:00:01+09:00",
-  "history_rows_total": 105029,
-  "latest_observation_rows": 13123,
-  "unified_rows": 6981,
-  "unified_rows_before_retention": 10695,
+  "generated_at_jst": "2027-01-02T03:10:05+09:00",
+  "latest_collected_at_jst": "2027-01-02T02:00:06+09:00",
+  "history_rows_total": 105075,
+  "latest_observation_rows": 13132,
+  "unified_rows": 6990,
+  "unified_rows_before_retention": 10704,
   "distinct_properties": 28,
-  "distinct_checkins": 389,
+  "distinct_checkins": 390,
   "sources_included": [
     "booking",
     "jalan",
@@ -57,45 +57,46 @@
     "2029-04_early",
     "2029-05_early",
     "2029-06_early",
-    "2029-07_early"
+    "2029-07_early",
+    "2029-08_early"
   ],
   "dropped_past_period_keys_count": 12,
   "dropped_past_rows_count": 3714,
   "availability_breakdown": {
-    "total": 2188,
-    "available": 364,
+    "total": 2189,
+    "available": 363,
     "sold_out": 0,
     "not_found": 0,
-    "excluded": 1824,
+    "excluded": 1826,
     "ota_unavailable_rate": 0,
-    "data_missing_rate": 0.8336,
-    "data_reliability_rate": 0.1664
+    "data_missing_rate": 0.8342,
+    "data_reliability_rate": 0.1658
   },
-  "monitoring_only_rows": 4793,
+  "monitoring_only_rows": 4801,
   "availability_rate_policy": "D+1..90 JST only; ota_unavailable_rate=sold_out/(available+sold_out); data_missing_rate=(not_found+failed+excluded)/total; not_found/failed/excluded never counted as sold_out",
   "retained_availability_breakdown": {
-    "total": 6981,
-    "available": 364,
+    "total": 6990,
+    "available": 363,
     "sold_out": 0,
     "not_found": 0,
-    "excluded": 6617,
+    "excluded": 6627,
     "ota_unavailable_rate": 0,
-    "data_missing_rate": 0.9479,
-    "data_reliability_rate": 0.0521
+    "data_missing_rate": 0.9481,
+    "data_reliability_rate": 0.0519
   },
   "display_price_quality": {
-    "csv_sha256": "6b0f6d6ebb05f0db7629838de8064ac06b6f21949be85c577be5535206bce0b6",
-    "as_of": "2027-01-02T01:10:05+09:00",
+    "csv_sha256": "d5b2c4413c5efae2c9730fc1ee23b011d37fae547a9a74f909fabcbf8fd0afff",
+    "as_of": "2027-01-02T03:10:05+09:00",
     "policy": "D+1..90 JST; both observations within 48h of export; latest attempt wins; directional display only; direct A/A pressure and gap only",
     "sample_unit": "property_stay_date",
-    "scope_rows": 2188,
-    "priced_rows": 364,
+    "scope_rows": 2189,
+    "priced_rows": 363,
     "high": 0,
-    "directional_or_probable": 364
+    "directional_or_probable": 363
   },
-  "price_movement_rows": 12239,
+  "price_movement_rows": 12247,
   "dp_pressure_rows": 0,
-  "price_movement_own_property_rows": 12226,
+  "price_movement_own_property_rows": 12228,
   "price_movement_latest_collected_at_jst": "",
   "dp_pressure_latest_collected_at_jst": "",
   "price_movement_policy": "D+1..90 JST; both observations within 48h of export; latest attempt wins; directional display only; direct A/A pressure and gap only",
@@ -131,7 +132,7 @@
     {
       "property": "miuraya",
       "coverage_30d": 1,
-      "coverage_90d": 0.9889,
+      "coverage_90d": 1,
       "status": "warning"
     },
     {
