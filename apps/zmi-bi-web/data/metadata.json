@@ -1,10 +1,10 @@
 {
-  "generated_at_jst": "2027-01-02T05:10:05+09:00",
-  "latest_collected_at_jst": "2027-01-02T04:00:06+09:00",
-  "history_rows_total": 105121,
-  "latest_observation_rows": 13140,
-  "unified_rows": 6998,
-  "unified_rows_before_retention": 10712,
+  "generated_at_jst": "2027-01-02T07:10:00+09:00",
+  "latest_collected_at_jst": "2027-01-02T06:00:05+09:00",
+  "history_rows_total": 105166,
+  "latest_observation_rows": 13146,
+  "unified_rows": 7004,
+  "unified_rows_before_retention": 10718,
   "distinct_properties": 28,
   "distinct_checkins": 390,
   "sources_included": [
@@ -72,21 +72,21 @@
     "data_missing_rate": 0.8342,
     "data_reliability_rate": 0.1658
   },
-  "monitoring_only_rows": 4808,
+  "monitoring_only_rows": 4814,
   "availability_rate_policy": "D+1..90 JST only; ota_unavailable_rate=sold_out/(available+sold_out); data_missing_rate=(not_found+failed+excluded)/total; not_found/failed/excluded never counted as sold_out",
   "retained_availability_breakdown": {
-    "total": 6998,
+    "total": 7004,
     "available": 363,
     "sold_out": 0,
     "not_found": 0,
-    "excluded": 6635,
+    "excluded": 6641,
     "ota_unavailable_rate": 0,
-    "data_missing_rate": 0.9481,
-    "data_reliability_rate": 0.0519
+    "data_missing_rate": 0.9482,
+    "data_reliability_rate": 0.0518
   },
   "display_price_quality": {
-    "csv_sha256": "231b6fd10603f789568e7075b86cecdab40d7e0bb2781ab8a5199108fe06d77e",
-    "as_of": "2027-01-02T05:10:05+09:00",
+    "csv_sha256": "07df3a5ca151f385205da433ffbbef442e0de7ce91b6d35e500f30ed466dc0f6",
+    "as_of": "2027-01-02T07:10:00+09:00",
     "policy": "D+1..90 JST; both observations within 48h of export; latest attempt wins; directional display only; direct A/A pressure and gap only",
     "sample_unit": "property_stay_date",
     "scope_rows": 2190,
@@ -94,9 +94,9 @@
     "high": 0,
     "directional_or_probable": 363
   },
-  "price_movement_rows": 12254,
+  "price_movement_rows": 12260,
   "dp_pressure_rows": 0,
-  "price_movement_own_property_rows": 12230,
+  "price_movement_own_property_rows": 12232,
   "price_movement_latest_collected_at_jst": "",
   "dp_pressure_latest_collected_at_jst": "",
   "price_movement_policy": "D+1..90 JST; both observations within 48h of export; latest attempt wins; directional display only; direct A/A pressure and gap only",
