@@ -1,10 +1,10 @@
 {
-  "generated_at_jst": "2027-01-01T23:10:06+09:00",
-  "latest_collected_at_jst": "2027-01-01T22:00:06+09:00",
-  "history_rows_total": 104984,
-  "latest_observation_rows": 13116,
-  "unified_rows": 6974,
-  "unified_rows_before_retention": 10688,
+  "generated_at_jst": "2027-01-02T01:10:05+09:00",
+  "latest_collected_at_jst": "2027-01-02T00:00:01+09:00",
+  "history_rows_total": 105029,
+  "latest_observation_rows": 13123,
+  "unified_rows": 6981,
+  "unified_rows_before_retention": 10695,
   "distinct_properties": 28,
   "distinct_checkins": 389,
   "sources_included": [
@@ -62,40 +62,40 @@
   "dropped_past_period_keys_count": 12,
   "dropped_past_rows_count": 3714,
   "availability_breakdown": {
-    "total": 2193,
-    "available": 352,
+    "total": 2188,
+    "available": 364,
     "sold_out": 0,
     "not_found": 0,
-    "excluded": 1841,
+    "excluded": 1824,
     "ota_unavailable_rate": 0,
-    "data_missing_rate": 0.8395,
-    "data_reliability_rate": 0.1605
+    "data_missing_rate": 0.8336,
+    "data_reliability_rate": 0.1664
   },
-  "monitoring_only_rows": 4781,
+  "monitoring_only_rows": 4793,
   "availability_rate_policy": "D+1..90 JST only; ota_unavailable_rate=sold_out/(available+sold_out); data_missing_rate=(not_found+failed+excluded)/total; not_found/failed/excluded never counted as sold_out",
   "retained_availability_breakdown": {
-    "total": 6974,
-    "available": 352,
+    "total": 6981,
+    "available": 364,
     "sold_out": 0,
     "not_found": 0,
-    "excluded": 6622,
+    "excluded": 6617,
     "ota_unavailable_rate": 0,
-    "data_missing_rate": 0.9495,
-    "data_reliability_rate": 0.0505
+    "data_missing_rate": 0.9479,
+    "data_reliability_rate": 0.0521
   },
   "display_price_quality": {
-    "csv_sha256": "13783103e03c7fb0f66aca54a806c8c8a46d039c03efd9bb9f1a1541d6db1676",
-    "as_of": "2027-01-01T23:10:06+09:00",
+    "csv_sha256": "6b0f6d6ebb05f0db7629838de8064ac06b6f21949be85c577be5535206bce0b6",
+    "as_of": "2027-01-02T01:10:05+09:00",
     "policy": "D+1..90 JST; both observations within 48h of export; latest attempt wins; directional display only; direct A/A pressure and gap only",
     "sample_unit": "property_stay_date",
-    "scope_rows": 2193,
-    "priced_rows": 352,
+    "scope_rows": 2188,
+    "priced_rows": 364,
     "high": 0,
-    "directional_or_probable": 352
+    "directional_or_probable": 364
   },
-  "price_movement_rows": 12232,
+  "price_movement_rows": 12239,
   "dp_pressure_rows": 0,
-  "price_movement_own_property_rows": 12224,
+  "price_movement_own_property_rows": 12226,
   "price_movement_latest_collected_at_jst": "",
   "dp_pressure_latest_collected_at_jst": "",
   "price_movement_policy": "D+1..90 JST; both observations within 48h of export; latest attempt wins; directional display only; direct A/A pressure and gap only",
@@ -131,13 +131,13 @@
     {
       "property": "miuraya",
       "coverage_30d": 1,
-      "coverage_90d": 1,
+      "coverage_90d": 0.9889,
       "status": "warning"
     },
     {
       "property": "kiraku",
       "coverage_30d": 1,
-      "coverage_90d": 1,
+      "coverage_90d": 0.9889,
       "status": "warning"
     }
   ],
