@@ -174,6 +174,8 @@ export interface PreviewRow {
   primary_bed_hint?: string;
   room_basis?: RoomBasis;
   room_basis_reason?: string;
+  channel_zero_verified?: boolean;
+  selected_public_price_verified?: boolean;
 }
 
 // Maps a proven Booking rendered-DOM row into a preview row under existing

@@ -1,4 +1,5 @@
 import { marketPropertyGroup } from './marketPropertyGroups';
+import { channelPressure } from './bookingMarketSupply';
 import { digest, instant } from './marketRowPriceQuality';
 import {
     canonicalListingRowSetSha256, inspectListingPair, listingPropertyAliases, type ListingAnalysisPolicy, type ListingAttempt,
@@ -274,8 +275,15 @@ export function analyzeZaoBroadMarketIndex(input: Input) {
             Math.max(currentShare.knownGroupMaxShare, referenceShare.knownGroupMaxShare) +
             Math.max(currentShare.attributeUnknownShare, referenceShare.attributeUnknownShare) + 1 - overlap + deviation;
         const confidence = eligible ? (size / (size + 2)) / (1 + uncertainty) : 0;
+        const supply=attemptCoverageVerified?channelPressure({date,at,currentStart,minProperties:policy.minProperties,
+            attempts:attemptsByDate.get(date)??[],rows:input.rows,reports:input.reports}):null;
+        // Never compound a price move with its potentially correlated supply
+        // signal. A qualified fall retains precedence over supply pressure.
+        const useSupply=!!supply?.curveIndex&&(!eligible||direction>=0&&
+            supply.confidence*Math.log(supply.curveIndex)>confidence*Math.log(relativeIndex!));
         return {
             date, status: !eligible ? 'Y_ONLY' : direction === 0 ? 'SUPPORTED_NEUTRAL' : 'SUPPORTED_CHANGE',
+            ...(supply?{supply:{...supply,applied:useSupply}}:{}),
             observedLevel: level(current), referenceLevel: level(reference), relativeIndex, confidence, reasons,
             current, reference, currentShare, referenceShare, failures: failures.get(date) ?? {},
             sensitivity: {

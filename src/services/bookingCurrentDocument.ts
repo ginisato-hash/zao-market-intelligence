@@ -2,8 +2,8 @@ import type {Page} from 'playwright';
 import type {ObservationPhase} from './bookingInitialLoadBarrier';
 import {bookingServedTuple} from './bookingProductObservability';
 
-// Diagnostic only. Network ids are scoped to this session. They never grant
-// completion to Playwright requests, even when the aggregate counts match.
+// Network ids are scoped to this session. They never grant completion to
+// Playwright requests. An unresolved protocol leg can veto a controlled stop.
 function observeInitialPostFetch(session:import('playwright').CDPSession,mainFrame:()=>string|null,phase?:()=>ObservationPhase){
  // Each row represents one observed POST leg. Reuse of the same protocol id
  // supersedes the old leg. Identifiers never leave this map. A phase is the
@@ -39,6 +39,15 @@ function observeInitialPostFetch(session:import('playwright').CDPSession,mainFra
  session.on('Network.requestWillBeSent',start);session.on('Network.responseReceived',headers);
  session.on('Network.loadingFinished',done);session.on('Network.loadingFailed',failure);
  return {
+  trackOpenMain(loader:string,count:number){
+   if(overflow||!loader||count<1||open.size!==count)return null;
+   const group=[...open.values()],stopAt=legs.length;
+   if(group.some(leg=>leg.loader!==loader||leg.outcome!=='pending'))return null;
+   // A redirect, lost id, detach or unknown failure cannot count as a cancellation.
+   return ()=>overflow||legs.slice(stopAt).some(leg=>leg.header!==null||leg.outcome==='finished'||
+    leg.outcome==='superseded'||leg.outcome==='failedUnknownCancel')?'?':open.size?'':group.map(leg=>
+    leg.outcome==='finished'?'F':leg.outcome==='canceled'?'C':'?').join('');
+  },
   snapshot(loader:string|null){
    let boundMain=0,otherMain=0,unknownOrChild=0,withHeaders=0;
    for(const p of open.values()){
@@ -102,7 +111,19 @@ export async function observeBookingCurrentDocument(page:Page,phase?:()=>Observa
   let original:Awaited<ReturnType<typeof read>>;try{original=await read();}catch{return null;}
   if(bookingServedTuple(original.url,input.propertySlug,input.checkin,input.checkout)===null)return null;
   boundLoader=original.loader;
-  return {responseStatus:200 as const,async assertUnchanged(){
+  return {responseStatus:200 as const,
+   async stopLoadedFetches(count:number,ready:()=>boolean,end:number){
+    if(bindingFailed||closed||boundLoader!==original.loader||performance.now()>=end)return null;
+    if(!await bounded(page.evaluate(()=>document.readyState==='complete'),Math.min(500,end-performance.now())))return null;
+    const check=posts.trackOpenMain(original.loader,count);
+    const remaining=end-performance.now();
+    if(!check||remaining<250||bindingFailed||closed||!ready())return null;
+    // Stop only this owned document's remaining loads. This command is not a
+    // receipt. Both browser event streams must still close every original leg.
+    await bounded(session.send('Page.stopLoading'),Math.min(750,remaining));
+    return check;
+   },
+   async assertUnchanged(){
    try{
     const next=await read();
     if(bindingFailed||next.frame!==original.frame||next.loader!==original.loader||next.url!==original.url||next.document!==original.document||next.element!==original.element)throw Error('CURRENT_DOCUMENT_CHANGED');

@@ -1,6 +1,6 @@
 import type { Page, Response, Route,Request } from 'playwright';
 import { classifyBlock, type BlockReason } from './crawlThrottlePolicy';
-import type {BookingInitialLoadObserver,BookingInitialLoadReadiness} from './bookingInitialLoadBarrier';
+import type {BookingInitialLoadObserver,BookingInitialLoadReadiness,StopLoadedFetches} from './bookingInitialLoadBarrier';
 import {isOwnedBookingBrowser,ownedBookingBrowserStatus,terminateOwnedBookingBrowser} from './bookingOwnedBrowser';
 export type BookingInformationFailureCode='REQUEST_BUDGET_EXCEEDED'|'ABORT_FAILED'|'UNEXPECTED_PAGE'|'GUARD_ARM_FAILED'|'POLICY_DOM_CLEANUP_UNVERIFIED'|'ABORT_DRAIN_TIMEOUT'|'PAGE_CLOSE_FAILED'|'PAGE_NOT_CLOSED'|'ROUTE_CLEANUP_FAILED'|'UNABORTED_OBSERVED_REQUEST'|'UI_STATE_UNREADABLE'|'OWNED_BROWSER_TERMINATION_FAILED'|'OWNED_BROWSER_DISCONNECTED';
 type InformationPhase='ARMING'|'ARMED_IDLE'|'CALENDAR_OPEN'|'CALENDAR_READ'|'CALENDAR_CLOSE'|'CALENDAR_CLOSED'|'RATE_INFORMATION';
@@ -32,7 +32,7 @@ export class BookingUiBlockGuard {
   private causalUnreadable=false;
   private readonly causalRequests=new Map<Request,CausalRequest>();
   private readonly causalBoundaries:Partial<Record<'prepareStarted'|'contextReady'|'pageReady'|'denySwitch'|'closeCalled'|'killCalled'|'ownedTerminationVerified'|'final',number>>={};
-  private causalDenyReason:'INFORMATION_ARM'|'NO_INFO_CLOSE'|'PREPARE_FAILED'|'PREPARE_INCOMPLETE'|'INITIAL_ROUTE_BUDGET'|null=null;
+  private causalDenyReason:'INFORMATION_ARM'|'LOADED_FETCH_END'|'NO_INFO_CLOSE'|'PREPARE_FAILED'|'PREPARE_INCOMPLETE'|'INITIAL_ROUTE_BUDGET'|null=null;
   private causalOrder():number{if(this.causalSequence>=1_000_000)this.causalOverflow=true;return this.causalSequence=Math.min(1_000_000,this.causalSequence+1);}
   private recordCausalDeny(reason:NonNullable<BookingUiBlockGuard['causalDenyReason']>):void{if(this.causalBoundaries.denySwitch===undefined){this.causalBoundaries.denySwitch=this.causalOrder();this.causalDenyReason=reason;}}
   private causalMark(request:Request,event:CausalEvent,informationId:number|null=null):void{
@@ -141,6 +141,8 @@ export class BookingUiBlockGuard {
     const bounded=async(pending:Promise<unknown>)=>{let timer:ReturnType<typeof setTimeout>|undefined;try{await Promise.race([pending,new Promise<void>((_,reject)=>{timer=setTimeout(()=>reject(Error('GUARD_PREPARE_TIMEOUT')),Math.max(0,deadline-performance.now()));})]);if(performance.now()>deadline)throw Error('GUARD_PREPARE_TIMEOUT');}finally{if(timer!==undefined)clearTimeout(timer);}};
     this.routePreparation=(async()=>{
       context.on('request',this.informationRequestSeen);this.registration.REQUEST_LISTENER_ON=this.order();
+      this.page.off('response',this.onResponse);
+      context.on('response',this.onResponse);
       // Watch popups for the entire owned page lifetime, including any
       // pre-arm wait. The listener is removed after verified termination.
       context.on('page',this.unexpectedPage);
@@ -149,10 +151,18 @@ export class BookingUiBlockGuard {
       catch{this.recordCausalDeny('PREPARE_FAILED');this.informationSwitched=true;this.informationFailure('GUARD_ARM_FAILED');throw Error('INFORMATION_GUARD_PREPARE_FAILED');}
     })();return this.routePreparation;
   }
-  async armReadOnlyInformation():Promise<void>{
+  async armReadOnlyInformation(stop?:StopLoadedFetches):Promise<void>{
     if(this.informationArmed)return;
     if(this.routingPrepared&&this.initialLoad?.drainBeforeInformation){
-      const waited=await this.initialLoad.drainBeforeInformation(()=>this.stateVerified&&!this.hardStop&&this.reason===null);
+      const clear=()=>this.stateVerified&&!this.hardStop&&this.reason===null;
+      const stopInOwnedContext:StopLoadedFetches|undefined=stop&&this.evidencePolicyV2&&isOwnedBookingBrowser(this.page.context().browser())?
+       (count,ready,end)=>stop(count,()=>{
+        if(!clear()||this.initialContinuations.size||this.informationSwitched||!ready())return false;
+        // Block any retry triggered by cancellation before the protocol command.
+        this.recordCausalDeny('LOADED_FETCH_END');this.informationSwitched=true;
+        return true;
+       },end):undefined;
+      const waited=await this.initialLoad.drainBeforeInformation(clear,stopInOwnedContext);
       if(waited)await this.requireClear();
     }
     this.boundary('INSTALLING');
@@ -240,6 +250,7 @@ export class BookingUiBlockGuard {
         if([...this.seen].some(r=>!this.safelyAborted.has(r)))this.informationFailure('UNABORTED_OBSERVED_REQUEST');
         // The whole owned process is gone. No unroute command is sent to a
         // disconnected browser; routes remain installed until that verified exit.
+        this.page.context().off('response',this.onResponse);
         this.page.context().off('page',this.unexpectedPage);this.page.context().off('request',this.informationRequestSeen);this.page.context().off('requestfinished',this.causalFinished);this.page.context().off('requestfailed',this.causalFailed);this.registration.REQUEST_LISTENER_OFF=this.order();this.boundary('FINAL');this.causalBoundaries.final=this.causalOrder();
       })();return this.finishPromise;
     }

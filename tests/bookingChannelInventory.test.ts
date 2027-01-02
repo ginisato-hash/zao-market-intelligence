@@ -1,0 +1,111 @@
+import {it,expect} from 'vitest';
+import {parseBookingChannelZero} from '../src/services/bookingChannelInventory';
+import {renderHistoryCsv} from '../src/services/localHistorySchemaDesign';
+import {buildProposedHistoryRow} from '../src/services/bookingPreviewAppendProposal';
+import {parseCsvTable,toSoldOutFlag} from '../src/services/historyToDbSyncDryRun';
+import {digest} from '../src/services/marketRowPriceQuality';
+import {channelPressure} from '../src/services/bookingMarketSupply';
+import {verifiedLoadSettlement,classifyListingCanonicalRow} from '../src/services/observedListingRelative';
+import type {PreviewRow} from '../src/services/autoRunnerBookingPreview';
+
+const date='2027-01-23',checkout='2027-01-24',checkin=date;
+const notice='現在当サイトでは、2027年1月23日(土)〜2027年1月24日(日)の間にご提供できるこの宿泊施設の空室がありません。';
+const party='大人2名・子供0名・1部屋',label='1月23日(土) — 1月24日(日)';
+function parsed(text=notice,dates=label,who=party){
+ return parseBookingChannelZero(text,dates,who,{propertySlug:'example',checkin,checkout},digest('tuple'));
+}
+it('keeps a dated roomless notice with no price and no hotel-wide claim',()=>{
+ expect(parsed()).toMatchObject({scope:'OTA_SEARCH_ONLY',physicalInventory:null,reason:'NOT_OFFERED_ON_CHANNEL'});
+ expect(parsed(notice,'日付を選択 '+label,'宿泊人数の変更 '+party)).toEqual({...parsed(),dateLabel:'日付を選択 '+label});
+});
+it.each(['×','残り0室','料金の表示ができません',notice+notice,notice+'休館',notice+'2泊以上のご予約',
+ notice.replaceAll('2027','2026'),notice.replace('(日)','(月)'),notice.replace('24日','25日')])('refuses %s',text=>expect(parsed(text)).toBeNull());
+it('requires concordant date/party, no day rollover or inference',()=>{
+ for(const date of ['日付を選択',label.replace('23','22'),label.replace('日(日)','日(火)')])expect(parsed(notice,date)).toBeNull();
+ for(const who of ['','大人1名・子供1名・1部屋',party+' 2部屋'])expect(parsed(notice,label,who)).toBeNull();
+});
+it('matches report to controlled termination and rejects missing, incomplete or contradictory streams',()=>{
+ const t={schema:'LOADED_FETCH_TERMINALS_V1',pw:'FCC',cdp:'CCF',verified:true};
+ const c={initialLoadHandoffVerified:true,initialLoadReadiness:{status:'QUIET_BEFORE_INFORMATION',pendingRequests:0,loadedFetchTerminals:t}};
+ expect(verifiedLoadSettlement(c,{loadSettlement:t})).toBe(true);
+ for(const cdp of ['','FF','CC?','CCC','FCF','C'.repeat(33)]){
+  const receipt={...t,cdp};
+  expect(verifiedLoadSettlement({...c,initialLoadReadiness:{...c.initialLoadReadiness,loadedFetchTerminals:receipt}},{loadSettlement:receipt})).toBe(false);
+ }
+ expect(verifiedLoadSettlement(c,{})).toBe(false);
+ expect(verifiedLoadSettlement({},{loadSettlement:t})).toBe(false);
+});
+it('does not turn negated labels, mixed availability or errors into a physical sellout',()=>{
+ expect(toSoldOutFlag({sold_out_status:'not_sold_out'})).toBe(0);
+ expect(toSoldOutFlag({sold_out_status:'sold_out'})).toBe(1);
+ expect(toSoldOutFlag({availability_status:'sold_out_or_unavailable',sold_out_status:'not_sold_out'})).toBeNull();
+ expect(toSoldOutFlag({availability_status:'available',sold_out_status:'sold_out'})).toBeNull();
+ expect(toSoldOutFlag({sold_out_status:'channel_unavailable'})).toBeNull();
+});
+
+const observedAt='2027-01-02T12:00:06+09:00',at=Date.parse(observedAt)+120000;
+const attemptedAt=new Date(at-100000).toISOString(),completedAt=new Date(at-10000).toISOString();
+function prepare(panel=['a','b','c']){
+ const run_id='auto_runner_market_refresh_rotating_20270102_120006';
+ const captures=panel.map(slug=>({propertySlug:slug,stayDate:date,attemptedNetwork:true,completedAt,channelZero:true,unfilteredNoOffer:true,
+  verifiedChannelCaptureAt:new Date(at-20000).toISOString(),httpStatus:200,pageFinalBlockStateVerified:true,blockStateVerified:true,
+  cells:0,problems:[],rawSha256:digest(slug),captureSha256:digest('cap'+slug),initialLoadHandoffVerified:true,
+  initialLoadReadiness:{status:'QUIET_BEFORE_INFORMATION',pendingRequests:0},
+  currentDocumentHttpProof:{schema:'BOOKING_CURRENT_DOCUMENT_HTTP_PROOF_V1',status:'BOUND_200',responseStatus:200},
+  previewRowPolicyDiagnostics:{source:'booking',sourcePropertyId:slug,checkin,checkout,primaryAmountJpy:null,
+   availabilityStatus:'sold_out_or_unavailable',classification:'excluded',blockedOrLoginWarning:false,individualRowPolicyRejection:''},
+  informationDiagnostics:{schema:'BOOKING_INFORMATION_LIFECYCLE_DIAGNOSTICS_V2',lifecycle:'FINAL',failure:null,overflow:false,
+   counts:{unmatched:0,abortFailed:0,abortPending:0},termination:{mode:'OWNED_PROCESS_KILL',owned:true,planned:true,
+    terminationStarted:true,verified:true,processExited:true,serverClosed:true,clientDisconnected:true,unexpectedDisconnect:false}}}));
+ const report={run_id,generated_at_jst:observedAt,dry_run:false,decision:'rotating_market_refresh_success',rate_cell_evidence:{captures}};
+ const rows=panel.map(slug=>{
+  const preview:PreviewRow={source:'booking',property_slug:slug,canonical_property_name:'Example '+slug,checkin,checkout,
+   stay_scope:'2_adults_1_room_1_night',availability_status:'sold_out_or_unavailable',primary_price_numeric:null,
+   official_tax_fee_adder_numeric:null,computed_total_with_tax_fee:null,basis_confidence:'insufficient',dp_usage:'audit_only',
+   classification:'excluded',screenshot_path:'',debug_path:'/test/auto-runner-market-refresh-rotating/20270102_120006/booking/'+slug+'_'+date,
+   channel_zero_verified:true,selected_public_price_verified:false,warning_flags:[],collected_at_jst:observedAt,source_phase:'AUTO-RUNNER08X'};
+  const h=buildProposedHistoryRow({row:preview,sourceCsvPath:'test.csv',sourceReportPath:'test.json'});
+  const raw=parseCsvTable(renderHistoryCsv([h])).rows[0]!;
+  expect(raw).toMatchObject({sold_out_status:'channel_unavailable',source_primary_price:'',normalized_total_price:'',is_price_excluded_from_dp:'true'});
+  return {rowId:h.rowId,rowHash:h.rowHash,mirrorRowHash:h.rowHash,raw,quarantineReason:null};
+ });
+ const attempts=rows.map((r,i)=>({propertyId:panel[i]!,stayDate:date,attemptedAt,completedObservationRowId:r.rowId as string|null}));
+ return {date,at,currentStart:at-48*3600000,minProperties:3,rows,attempts,
+  reports:new Map([[run_id,{...report,trusted_append:{appended_row_ids:rows.map(r=>r.rowId)}}]]),captures};
+}
+it('uses the original row hash, latest successful attempt and every unconfirmed rival in the denominator',()=>{
+ const i=prepare();expect(channelPressure(i)).toMatchObject({curveIndex:1.02,conservativeShare:1,unconfirmed:0});
+ i.attempts.push({...i.attempts[0]!,propertyId:'xi-raku',completedObservationRowId:null});
+ i.attempts.push({...i.attempts[0]!,propertyId:'japanese-hostel-miuraya',completedObservationRowId:null});
+ expect(channelPressure(i)?.panel).toHaveLength(3);
+ i.attempts.push({...i.attempts[0]!,propertyId:'d',completedObservationRowId:null});
+ expect(channelPressure(i)?.curveIndex).toBeGreaterThan(1);
+ i.attempts.push({...i.attempts[0]!,propertyId:'e',completedObservationRowId:null});
+ expect(channelPressure(i)).toMatchObject({conservativeShare:.5,unconfirmed:2,curveIndex:null});
+});
+it('prevents self, new attempts, mismatched properties, stale receipts or unfinished pages from confirming pressure',()=>{
+ for(const mutate of [
+  (i:ReturnType<typeof prepare>)=>{i.captures[0]!.channelZero=false;},
+  (i:ReturnType<typeof prepare>)=>{i.captures[0]!.unfilteredNoOffer=false;},
+  (i:ReturnType<typeof prepare>)=>{i.captures[0]!.informationDiagnostics.termination.verified=false;},
+  (i:ReturnType<typeof prepare>)=>{i.captures[0]!.verifiedChannelCaptureAt='';},
+  (i:ReturnType<typeof prepare>)=>{i.rows[1]!.raw.property_identity_match='false';},
+  (i:ReturnType<typeof prepare>)=>{i.rows[1]!.raw.source_primary_price='0';},
+  (i:ReturnType<typeof prepare>)=>{i.rows[1]!.raw.sold_out_status='unknown';},
+  (i:ReturnType<typeof prepare>)=>{i.rows[1]!.mirrorRowHash=digest('other');},
+  (i:ReturnType<typeof prepare>)=>{i.attempts.push({...i.attempts[0]!,attemptedAt:completedAt,completedObservationRowId:null});},
+  (i:ReturnType<typeof prepare>)=>{i.at+=12*3600000;},
+ ]){const i=prepare();mutate(i);expect(channelPressure(i)?.curveIndex??null).toBeNull();}
+ expect(channelPressure(prepare(['xi-raku','a','b']))).toBeNull();
+});
+it('does not equate a correlated operator with independent properties',()=>{
+ expect(channelPressure(prepare(['a','lucent-takamiya','jurin']))).toMatchObject({curveIndex:null,groupZeros:2});
+ const i=prepare(['a','b','lucent-takamiya','jurin']);
+ i.attempts.push(...['c','d'].map(propertyId=>({propertyId,attemptedAt,stayDate:date,completedObservationRowId:null})));
+ expect(channelPressure(i)).toMatchObject({curveIndex:null,groupZeros:2,conservativeShare:.5});
+});
+it('keeps an unverified paid preview out of the companion relative-price lane too',()=>{
+ const row=prepare().rows[0]!;
+ row.raw.availability_status='available_price_basis';row.raw.dp_exclusion_reason='price_observation_unverified';
+ expect(classifyListingCanonicalRow(row,at).reasons).toContain('AMOUNT_ROLE_OR_DATA_QUALITY_UNVERIFIED');
+});

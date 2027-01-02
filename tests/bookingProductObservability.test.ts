@@ -11,6 +11,8 @@ it('observes explicit maximum only; party count, bed count, ranges, conflicts or
 });
 it('discovery prefers comparable public evidence without selecting a cheaper replacement or changing fixed product identity',()=>{
  const row=(id:string,roomName:string,priceText:string)=>({blockId:id,roomName,priceText,conditionsText:'返金不可',oneRoomOptionText:'1 (￥20,000)'}),member=row('1_1_2_0_0','ツイン','￥10,000 Genius 会員限定 税・手数料込'),suite=row('2_1_2_0_0','スイート ツイン','￥5,000 税・手数料込'),publicTwin=row('3_1_2_0_0','ツイン','￥20,000 税・手数料込');
+ const publicJapanese=row('4_1_2_0_0','和室','￥30,000 税・手数料込'),meal={...publicTwin,conditionsText:'朝食付き'},partner={...publicTwin,conditionsText:'パートナー・オファー'};
+ expect(rankBookingDiscoveryRows([meal,member,suite,publicJapanese,partner,publicTwin]).slice(0,2)).toEqual([publicTwin,publicJapanese]);
  expect(rankBookingDiscoveryRows([member,suite,publicTwin])).toEqual([publicTwin,member,suite]);expect(roomKindFromName('トリプルルーム')).toBeNull();expect(roomKindFromName('Double/Twin')).toBeNull();
 });
 it('capture panel targeting works with QUALITY0 while price admission remains disabled',()=>{

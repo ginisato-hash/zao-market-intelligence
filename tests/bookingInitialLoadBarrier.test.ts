@@ -3,6 +3,30 @@ import {EventEmitter} from 'node:events';
 import type {Page,Request} from 'playwright';
 import {observeBookingInitialLoad} from '../src/services/bookingInitialLoadBarrier';
 afterEach(()=>vi.useRealTimers());
+it.each(['C','F','?',''])('requires a second real terminal and then 500 ms of quiet (%s)',async protocol=>{
+ vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']});
+ const context=new EventEmitter(),frame={};
+ const p=Object.assign(new EventEmitter(),{context:()=>context,mainFrame:()=>frame,isClosed:()=>false});
+ const b=observeBookingInitialLoad(p as unknown as Page,context as any);
+ const q={method:()=> 'POST',resourceType:()=> 'fetch',isNavigationRequest:()=>false,frame:()=>frame,
+  failure:()=>({errorText:'net::ERR_ABORTED'})};
+ b.beginNavigation(35_000);context.emit('request',q);context.emit('response',{request:()=>q});
+ await vi.advanceTimersByTimeAsync(32_000);
+ let end='';
+ const changed=await b.drainBeforeInformation(()=>true,async(n,check)=>{
+  expect(n).toBe(1);expect(check()).toBe(true);
+  context.emit('requestfailed',q);return ()=>end;
+ });
+ expect(changed).toBe(false);
+ let ready=false;
+ const status=b.waitForFreshQuiet().then(r=>{ready=true;return r;});
+ await vi.advanceTimersByTimeAsync(524);end=protocol;
+ await vi.advanceTimersByTimeAsync(500);expect(ready).toBe(false);
+ await vi.advanceTimersByTimeAsync(protocol?1:4000);
+ const outcome=await status;
+ expect(outcome.status).toBe(protocol==='C'?'QUIET_BEFORE_INFORMATION':protocol?'UNVERIFIED_NO_INFORMATION':'TIMED_OUT_NO_INFORMATION');
+ expect(b.finishQuietHandoff()).toBe(protocol==='C');
+});
 it('uses the DOM read budget before a fresh independent quiet interval',async()=>{
  const {p,b,r}=fixture();
  p.emit('request',r);
@@ -101,7 +125,7 @@ it('distinguishes three long-lived POSTs from three replacements even at the sam
   if(replaced){
    for(const r of initial){p.emit('requestfinished',r);p.emit('request',req());}
   }else p.emit('response',{request:()=>initial[1]});
-  await vi.advanceTimersByTimeAsync(replaced?50:22000);
+  await vi.advanceTimersByTimeAsync(22000);
   expect(await wait).toBe(true);
   const result=b.waitForFreshQuiet();
   await vi.advanceTimersByTimeAsync(5000);
@@ -142,13 +166,25 @@ it('permits real settlement during quiet only after a new unbroken 500ms interva
   initialDiagnostics:{cohorts:{fromDrainStart:0,addedBeforeQuiet:0,addedDuringQuiet:0,addedDuringDrain:0}}});
  expect(b.finishQuietHandoff()).toBe(true);
 });
-it('new traffic cannot keep the first drain alive or escape the arm barrier',async()=>{
+it('a replacement is drained only through the original navigation deadline',async()=>{
  const {p,b,r}=fixture();b.beginNavigation(35000);p.emit('request',r);
  const passive=b.drainBeforeInformation(()=>true);p.emit('request',{});p.emit('requestfinished',r);
- await vi.advanceTimersByTimeAsync(50);expect(await passive).toBe(true);
+ await vi.advanceTimersByTimeAsync(35000);expect(await passive).toBe(true);
  const end=b.waitForFreshQuiet();await vi.advanceTimersByTimeAsync(5000);
- expect(await end).toMatchObject({status:'TIMED_OUT_NO_INFORMATION',pendingRequests:1,initialDiagnostics:{drain:{waitedMs:50}}});
+ expect(await end).toMatchObject({status:'TIMED_OUT_NO_INFORMATION',pendingRequests:1,initialDiagnostics:{drain:{waitedMs:35000}}});
  expect(b.finishQuietHandoff()).toBe(false);
+});
+it('drains turnover beyond the five-second window then starts a fresh quiet interval',async()=>{
+ const {p,b,r}=fixture(),late={};
+ b.beginNavigation(35000);p.emit('request',r);
+ let finished=false;
+ const passive=b.drainBeforeInformation(()=>true).then(x=>{finished=true;return x;});
+ p.emit('request',late);p.emit('requestfinished',r);
+ await vi.advanceTimersByTimeAsync(8000);expect(finished).toBe(false);
+ p.emit('requestfinished',late);await vi.advanceTimersByTimeAsync(50);expect(await passive).toBe(true);
+ const end=b.waitForFreshQuiet();await vi.advanceTimersByTimeAsync(500);
+ expect(await end).toMatchObject({status:'QUIET_BEFORE_INFORMATION',pendingRequests:0,startedRequests:2,settledRequests:2});
+ expect(b.finishQuietHandoff()).toBe(true);
 });
 function fixture(){vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']});const p=new EventEmitter() as EventEmitter&{isClosed:()=>boolean};p.isClosed=()=>false;return {p,b:observeBookingInitialLoad(p as unknown as Page),r:{} as Request};}
 it('requires a NEW quiet window even when the earlier load was already idle',async()=>{const {p,b,r}=fixture();p.emit('request',r);p.emit('requestfinished',r);await vi.advanceTimersByTimeAsync(1000);let done=false;const result=b.waitForFreshQuiet().then(x=>{done=true;return x;});await vi.advanceTimersByTimeAsync(499);expect(done).toBe(false);await vi.advanceTimersByTimeAsync(1);expect((await result).status).toBe('QUIET_BEFORE_INFORMATION');b.dispose();});

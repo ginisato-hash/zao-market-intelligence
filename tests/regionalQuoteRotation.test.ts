@@ -11,6 +11,23 @@ const needs=['2026-11-01','2027-02-14','2028-11-01'].map(d=>({stayDate:d,admitte
 const property=(i:number):RegionalProperty=>({physicalId:'p'+i,canonicalName:'regional-non-primary-'+i,aliases:[],category:'pension',regionVersion:'region-v1',regionStatus:'EXISTING_VERIFIED_REGION',regionEvidence:['already-verified-source'],own:false,businessStatus:'UNKNOWN',twoPerson:'UNKNOWN',mappings:[{source:'booking',canonical_property_name:'regional-non-primary-'+i,property_slug:'new-property-'+i,tier:'tier_monitor_only',enabled_for_live:true,verified_mapping:true,verification_note:'verified'}],identityPending:[],primarySource:'booking',unavailableReason:null});
 const base=()=>({now,runDate:date,registry:Array.from({length:9},(_,i)=>property(i)),needs,states:[] as UsefulQuoteState[],caps,config:{public_holidays:{},long_weekend_dates:new Set<string>(),peak_periods:[]},legacyProtected:[] as RotatingTarget[],coverageFraction:0.5,freshHours:36,farDeadlineHours:168});
 describe('same-stay decision groups inside existing regional quotas',()=>{
+ it('spends the existing budget across operator groups for high-impact stays and retains own monitoring',()=>{
+  const x=base(),slugs=['hammond-takamiya','jurin','lucent-takamiya','meitoya-sou','shinzanso-takamiya'];
+  const registry=Array.from({length:23},(_,i)=>{
+   const p=property(i);return {...p,mappings:p.mappings.map(r=>({...r,property_slug:slugs[i]??r.property_slug}))};
+  });
+  const counts={...caps,total_pages_per_run:48,booking_pages_per_run:48};
+  const p=planRegionalQuoteRotation({...x,registry,caps:counts,minComparisonProperties:3,needs:[...needs,
+   ...[10,11,12,13,14,15,16].map(i=>({...needs[0]!,stayDate:'2027-01-'+i,priceDecisionEligible:true,decisionImpact:i===14?.6:.01}))]});
+  const focus=p.decisionGroups[0]!;
+  expect(focus.stayDate).toBe('2027-01-14');
+  expect(focus.selectedProperties.length).toBeGreaterThanOrEqual(5);
+  expect(focus.selectedProperties.filter(slug=>slugs.includes(slug)).length).toBeLessThanOrEqual(2);
+  expect(p.coverageSelected).toBe(p.coverageReserved);
+  expect(p.selected.length).toBeLessThanOrEqual(48);
+  expect(new Set(p.selected.map(t=>t.property_slug+'|'+t.stay_date)).size).toBe(p.selected.length);
+  for(const t of p.selected)expect(p.selected.filter(s=>s.property_slug===t.property_slug).length).toBeLessThanOrEqual(2);
+ });
  const grouped=()=>({...base(),caps:{...caps,total_pages_per_run:12,booking_pages_per_run:12},minComparisonProperties:3,needs:[...needs,{...needs[0]!,stayDate:'2027-01-10',priceDecisionEligible:true}]});
  it('retains broad reception and far coverage while reserving a full minProperties decision group',()=>{
   const p=planRegionalQuoteRotation(grouped()),group=p.selected.filter(t=>t.stay_date==='2027-01-10');

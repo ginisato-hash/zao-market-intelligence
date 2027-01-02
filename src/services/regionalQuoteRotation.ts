@@ -3,6 +3,8 @@ import {planUsefulQuoteRefresh,type UsefulQuoteState,type PricingQuoteNeed} from
 import {type RegionalProperty} from './regionalMarketRegistry';
 import {type RotatingCaps,type RotatingDemandConfig,type RotatingTarget,MAX_TARGETS_PER_PROPERTY_PER_RUN} from './rotatingCollectionScopePlanner';
 import {OBSERVED_LISTING_RELATIVE_V1} from './observedListingRelative';
+import {isOwnPropertyName} from './ownPropertyTargets';
+import {supplyOperatingGroup} from './bookingMarketSupply';
 const at=(s:string|null)=>s===null?-Infinity:Date.parse(s);
 const stratum=(d:string,run:string)=>[bucket(d,run),d.slice(0,7),new Date(d+'T00:00:00Z').getUTCDay()].join('|');
 const bucket=(d:string,run:string)=>{const days=(Date.parse(d)-Date.parse(run))/86400000;return days<=14?'short':days<=90?'mid':'long';};
@@ -51,20 +53,36 @@ export function planRegionalQuoteRotation(input:{now:string;runDate:string;regis
  if(min!==undefined){
   if(!Number.isSafeInteger(min)||min<2||min>100)throw Error('REGIONAL_COMPARISON_MIN_INVALID');
   const eligible=new Set(input.needs.filter(n=>n.priceDecisionEligible).map(n=>n.stayDate));
+  const impact=new Map(input.needs.map(n=>[n.stayDate,n.decisionImpact]));
+  const horizon=Date.parse(input.now)-12*3600000;
   const usable=(s:UsefulQuoteState)=>s.source==='booking'&&s.lastUsableAt!==null&&s.usableBasisVersion===OBSERVED_LISTING_RELATIVE_V1;
   const byDate=new Map<string,RotatingTarget[]>();
   for(const t of candidates)if(eligible.has(t.stay_date)){const a=byDate.get(t.stay_date)??[];a.push(t);byDate.set(t.stay_date,a);}
   const facts=[...byDate].map(([date,rows])=>{
-   const known=new Set(input.states.filter(s=>s.stayDate===date&&usable(s)).map(s=>s.propertySlug));
+   const known=new Set(input.states.filter(s=>s.stayDate===date&&!isOwnPropertyName(s.propertySlug)&&usable(s)).map(s=>s.propertySlug));
    const revisits=rows.filter(t=>known.has(t.property_slug)&&state.get(key(t))?.comparisonRequired);
-   const last=Math.max(-Infinity,...input.states.filter(s=>s.stayDate===date).map(s=>at(s.lastAttemptAt)));
-   return {date,rows,known,revisits,last};
-  }).sort((a,b)=>Number(b.revisits.length>0)-Number(a.revisits.length>0)||Number(b.known.size>0)-Number(a.known.size>0)||a.last-b.last||a.date.localeCompare(b.date));
+   const last=Math.max(-Infinity,...input.states.filter(s=>s.source==='booking'&&!isOwnPropertyName(s.propertySlug)&&s.stayDate===date).map(s=>at(s.lastAttemptAt)));
+   const recent=new Set(input.states.filter(s=>s.source==='booking'&&!isOwnPropertyName(s.propertySlug)&&s.stayDate===date&&at(s.lastAttemptAt)>horizon).map(s=>s.propertySlug));
+   return {date,rows,known,revisits,last,recent,impact:impact.get(date)??0};
+  }).sort((a,b)=>Number(b.revisits.length>0)-Number(a.revisits.length>0)||
+   Number(a.recent.size>=min)-Number(b.recent.size>=min)||Number(b.known.size>0)-Number(a.known.size>0)||
+   b.impact-a.impact||a.last-b.last||a.date.localeCompare(b.date));
+  let extended=0;
   for(const f of facts){
-   const selectedHere=()=>selected.filter(t=>t.source==='booking'&&t.stay_date===f.date);
+   const selectedHere=()=>selected.filter(t=>t.source==='booking'&&!isOwnPropertyName(t.property_slug)&&t.stay_date===f.date);
    const represented=new Set([...f.known,...selectedHere().map(t=>t.property_slug)]);
    const free=f.rows.filter(t=>!seen.has(key(t))&&(perProperty.get('booking|'+t.property_slug)??0)<MAX_TARGETS_PER_PROPERTY_PER_RUN);
-   const ordered=[...free].sort((a,b)=>Number(f.known.has(b.property_slug))-Number(f.known.has(a.property_slug))||at(state.get(key(a))?.lastAttemptAt??null)-at(state.get(key(b))?.lastAttemptAt??null)||a.property_slug.localeCompare(b.property_slug));
+   const ranked=[...free].sort((a,b)=>Number(f.known.has(b.property_slug))-Number(f.known.has(a.property_slug))||at(state.get(key(a))?.lastAttemptAt??null)-at(state.get(key(b))?.lastAttemptAt??null)||a.property_slug.localeCompare(b.property_slug));
+   // Avoid allocating the tail of the page budget to a single operator.
+   // First visits and comparison revisits stay inside the existing cooldown.
+   const related=ranked.filter(t=>supplyOperatingGroup(t.property_slug));
+   const other=ranked.filter(t=>!supplyOperatingGroup(t.property_slug));
+   const groupedAlready=[...new Set([...f.recent,...represented])].some(slug=>supplyOperatingGroup(slug));
+   const ordered:RotatingTarget[]=[];
+   for(let i=0;related.length||other.length;i++){
+    const preferGroup=(i+(groupedAlready?1:0))%3===0;
+    ordered.push((preferGroup?related.shift()??other.shift():other.shift()??related.shift())!);
+   }
    const wanted:RotatingTarget[]=[];
    // Revisit valid first anchors even while they are fresh; the candidate planner
    // has already enforced the immutable 24h request cooldown.
@@ -74,6 +92,13 @@ export function planRegionalQuoteRotation(input:{now:string;runDate:string;regis
    if(!wanted.length&&f.known.size>=min)for(const t of ordered.filter(t=>f.known.has(t.property_slug)).slice(0,min))wanted.push(t);
    const capacity=Math.min(input.caps.total_pages_per_run-selected.length,input.caps.booking_pages_per_run-source.booking);
    if(represented.size<min||wanted.length>capacity||!wanted.length&&!selectedHere().length)continue;
+   // Reserve up to two additional distinct searches for the three most
+   // decision-relevant thin panels. No retries, extra pages or new sources.
+   if(extended<3&&f.impact>0&&f.recent.size<min&&capacity>=min+2&&wanted.length===min&&
+      !f.revisits.length&&ordered.length>=min+2){
+    const extra=ordered.filter(t=>!represented.has(t.property_slug)).slice(0,2);
+    if(extra.length===2){wanted.push(...extra);extended++;}
+   }
    for(const t of wanted)take(t,'PRICE_DECISION_SAME_STAY_COMPARISON_GROUP');
    decisionGroups.push({stayDate:f.date,knownUsableProperties:f.known.size,selectedProperties:selectedHere().map(t=>t.property_slug).sort(),comparisonRevisits:wanted.filter(t=>state.get(key(t))?.comparisonRequired).length});
   }

@@ -6,6 +6,8 @@ import {BOOKING_ADOPTION_V2,BOOKING_ADOPTION_V2_DIGEST,bookingOpaqueRateId,booki
 // No booking selection/submission, price API, credentials or whole-page text export.
 import type { Page } from 'playwright';
 import { BookingUiBlockGuard } from './bookingUiBlockGuard';
+import type {StopLoadedFetches} from './bookingInitialLoadBarrier';
+import {readBookingChannelZero,type ChannelZero} from './bookingChannelInventory';
 import type { BlockReason } from './crawlThrottlePolicy';
 import { createHash } from 'node:crypto';
 import { scrubExcerpt,canonicalJson,K27_T04_REFERENCE } from './marketEvidenceSidecar';
@@ -21,6 +23,8 @@ export interface BookingRateCellCapture {
   request:{checkin:string;checkout:string;adults:2;children:0;rooms:1;currency:'JPY'};
   requestUrlMatches:boolean;displayedCheckin:string|null;displayedCheckout:string|null;displayedParty:string;
   selectedCalendarEvidence?:BookingSelectedCalendarEvidence;
+  channelZero?:ChannelZero;
+  loadSettlement?:'NATURAL'|{schema:'LOADED_FETCH_TERMINALS_V1';pw:string;cdp:string;verified:boolean};
   cells:BookingRateCell[];problems:string[];blockReason:BlockReason;blockStateVerified:boolean;captureSha256:string;
 }
 const isoDate=(s:string)=>/^\d{4}-\d{2}-\d{2}$/u.test(s)&&Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
@@ -98,6 +102,7 @@ export function directionalBookingReceipt(cap:BookingRateCellCapture,amount:numb
   const cardRoom=mentioned.length===1?label:null;
   const sameRoom=previewRoom===label||(label.includes(previewRoom)&&cardRoom===label);
   const terms=normalize([cell.priceText,cell.conditionsText,cell.policyText??''].join(' '));
+  if(/(?:朝食|夕食|食事)(?:は|が)?(?:宿泊)?料金に含まれ(?:ます|ています|る)|パートナー[・\s-]*オファー|提携(?:会社|先).{0,8}(?:提供|オファー)|partner[\s-]+offer/iu.test(terms))return null;
   if(derived.reasons.some(r=>!['MEAL_UNKNOWN','CANCELLATION_UNKNOWN','TAX_BASIS_UNKNOWN'].includes(r))||
      !facts.publicPriceProved||facts.maximumAdults===1||!cell.priceText.trim()||!cell.priceRoleText?.trim()||
      !sameRoom||/(?:朝食|夕食|食事|二食|2食).{0,5}(?:付|込|あり|有り?|含まれ(?:ていま[すし]|ます|る))|[一1]泊[二2]食|夕朝食|会席|御膳|ビュッフェ|バイキング|\bwith (?:breakfast|dinner)|\b(?:breakfast|dinner|meals?) (?:is |are )?included|half.board|full.board/iu.test(terms.replace(/\bno meals? (?:are |is )?included\b/giu,''))||
@@ -124,7 +129,7 @@ export function sealBookingRateCellCapture(x:Omit<BookingRateCellCapture,'captur
   return {...body,captureSha256:createHash('sha256').update(canonicalJson(body)).digest('hex')};
 }
 /** Only date/policy information controls are used. Blocked pages receive no further interaction. */
-export async function captureBookingRateCells(page:Page,input:{propertySlug:string;checkin:string;checkout:string;observedAt:string;adoptionPolicy?:typeof BOOKING_ADOPTION_V2},maxProducts=3,externalGuard?:BookingUiBlockGuard,fixedProducts?:readonly {productId:string;ratePlanId:string}[],documentProof?:{assertUnchanged:()=>Promise<void>}):Promise<BookingRateCellCapture>{
+export async function captureBookingRateCells(page:Page,input:{propertySlug:string;checkin:string;checkout:string;observedAt:string;adoptionPolicy?:typeof BOOKING_ADOPTION_V2},maxProducts=3,externalGuard?:BookingUiBlockGuard,fixedProducts?:readonly {productId:string;ratePlanId:string}[],documentProof?:{assertUnchanged:()=>Promise<void>;stopLoadedFetches?:StopLoadedFetches}):Promise<BookingRateCellCapture>{
   if(!/^[a-z0-9-]+$/u.test(input.propertySlug)||!isoDate(input.checkin)||!isoDate(input.checkout)
     ||Date.parse(input.checkout)-Date.parse(input.checkin)!==86400000||!Number.isSafeInteger(maxProducts)||maxProducts<1||maxProducts>5||fixedProducts!==undefined&&(fixedProducts.length>5||fixedProducts.some(p=>!/^\d{1,20}$/u.test(p.productId)||!/^\d{1,20}$/u.test(p.ratePlanId))))throw Error('RATE_CELL_CAPTURE_SCOPE');
   const detailed=usesFreshAnonymousBookingContext(page),v2=input.adoptionPolicy===BOOKING_ADOPTION_V2;
@@ -146,9 +151,26 @@ export async function captureBookingRateCells(page:Page,input:{propertySlug:stri
   let passiveHeader:Awaited<ReturnType<typeof readBookingHeaderSnapshot>>|null=null;
   try{
   await requireClear();
-  if(await page.locator('#hprt-table tr[data-block-id]').count()===0){if(detailed)problems.push('NO_RATE_TABLE_NO_INTERACTION');throw Error('NO_RATE_TABLE_NO_INTERACTION');}
-  // No rate rows means no information interaction. Do not arm the context-wide
-  // guard merely to discover that this prerequisite is absent.
+  if(await page.locator('#hprt-table tr[data-block-id]').count()===0){
+   const zero=v2&&externalGuard&&documentProof?await readBookingChannelZero(page,input):null;
+   if(!zero){if(detailed)problems.push('NO_RATE_TABLE_NO_INTERACTION');throw Error('NO_RATE_TABLE_NO_INTERACTION');}
+   // No policy or calendar interaction. The same page, controls and notice must
+   // survive the ownership, HTTP, load and final-guard checks of a priced row.
+   captureStage='CHANNEL_ZERO_RECHECK';
+   const confirm=async()=>{
+    await requireClear();
+    if(canonicalJson(await readBookingChannelZero(page,input))!==canonicalJson(zero))throw Error('CHANNEL_ZERO_CHANGED');
+    await requireClear();
+   };
+   const stop=documentProof?.stopLoadedFetches;
+   await guard.armReadOnlyInformation(stop?async(n,ready,end)=>{await confirm();return stop(n,ready,end);}:undefined);
+   await confirm();
+   if(guard.initialLoadHandoffVerified!==true)throw Error('CHANNEL_ZERO_HANDOFF');
+   result=sealBookingRateCellCapture({schema:'ZMI_BOOKING_RATE_CELLS_V1',parserVersion:version,...adoption,
+    propertySlug:input.propertySlug,observedAt:input.observedAt,request,requestUrlMatches,
+    displayedCheckin:request.checkin,displayedCheckout:request.checkout,displayedParty:zero.party,channelZero:zero,
+    cells:[],problems:[],blockReason:null,blockStateVerified:true});
+  }else{
   if(detailed){
     captureStage='PASSIVE_DATE_PRECHECK';
     const passiveDenials:string[]=[];let passive=await readBookingPassiveStay(page,reason=>passiveDenials.push(reason+'_NO_INTERACTION'));
@@ -214,7 +236,15 @@ export async function captureBookingRateCells(page:Page,input:{propertySlug:stri
   const beforeWait=v2?await materialIdentity(await selectRates()):null;
   if(v2)await requireClear();
   captureStage='INFORMATION_GUARD_ARM';
-  if(detailed)await guard.armReadOnlyInformation();
+  const stopLoaded=documentProof?.stopLoadedFetches;
+  if(detailed)await guard.armReadOnlyInformation(stopLoaded&&passiveHeader&&beforeWait?.rows.length&&!beforeWait.overflow?
+   async(count,ready,end)=>{
+    await requireClear();
+    if(canonicalJson(await readBookingHeaderSnapshot(page))!==canonicalJson(passiveHeader)||
+       canonicalJson(await materialIdentity(await selectRates()))!==canonicalJson(beforeWait))changed();
+    await requireClear();
+    return stopLoaded(count,ready,end);
+   }:undefined);
   await requireClear();
   if(detailed&&passiveHeader&&canonicalJson(await readBookingHeaderSnapshot(page))!==canonicalJson(passiveHeader))throw Error('PASSIVE_STAY_CHANGED_DURING_INFORMATION_ARM');
   if(!detailed){
@@ -294,10 +324,14 @@ export async function captureBookingRateCells(page:Page,input:{propertySlug:stri
   if(v2&&await page.locator('[role="dialog"]:visible').count()!==0){guard.failInformationCleanup();throw Error('POLICY_PANEL_CLOSE_FAILED');}
   if(!cells.length)problems.push('NO_EXACT_RATE_CELL_CAPTURED');
   result=sealBookingRateCellCapture({schema:'ZMI_BOOKING_RATE_CELLS_V1',parserVersion:version,...adoption,...(stayBinding?{stayBinding}:{}),propertySlug:input.propertySlug,observedAt:input.observedAt,request,requestUrlMatches,displayedCheckin,displayedCheckout,displayedParty:scrubExcerpt(displayedParty,200),...(selectedCalendarEvidence?{selectedCalendarEvidence}:{}),cells,problems:[...new Set(problems)],blockReason:null,blockStateVerified:true});
+  }
   }catch(error){if(detailed){problems.push('CAPTURE_STAGE_'+captureStage);if(v2)problems.push(error instanceof Error&&error.message==='POLICY_PANEL_CLOSE_FAILED'?'POLICY_CLOSE_UNVERIFIED':error instanceof Error&&error.name==='TimeoutError'?'DOM_OPERATION_TIMEOUT':error instanceof Error&&error.message.includes('strict mode violation')?'DOM_LOCATOR_AMBIGUOUS':'CAPTURE_OPERATION_UNVERIFIED');}result=empty('CAPTURE_UNVERIFIED');}
   finally{await guard.checkpoint();if(!externalGuard)guard.dispose();}
-  const {captureSha256,...unsigned}=result;
+  const {captureSha256,channelZero,...unsigned}=result;
   if(guard.informationRequestRefused&&!v2)return sealBookingRateCellCapture({...unsigned,cells:[],problems:[...new Set([...result.problems,'UNEXPECTED_INFORMATION_REQUEST_REFUSED'])]});
   if(guard.reason!==null||!guard.stateVerified)return sealBookingRateCellCapture({...unsigned,cells:[],blockReason:guard.reason,blockStateVerified:guard.stateVerified,problems:[...new Set([...result.problems,'UI_BLOCKED_OR_UNVERIFIED'])]});
+  if(v2&&guard.initialLoadHandoffVerified===true&&guard.initialLoadReadiness?.status==='QUIET_BEFORE_INFORMATION'){
+    return sealBookingRateCellCapture({...result,loadSettlement:guard.initialLoadReadiness.loadedFetchTerminals??'NATURAL'});
+  }
   return result;
 }

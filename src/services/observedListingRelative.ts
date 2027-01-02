@@ -19,6 +19,15 @@ export interface ListingAnalysisPolicy {
 }
 export interface ListingAttempt {propertyId:string;stayDate:string;attemptedAt:string;completedObservationRowId:string|null}
 export interface ListingRunReport {runId:string;rawSha256:string;rawJson:string}
+export function verifiedLoadSettlement(c:Record<string,any>,cap?:{loadSettlement?:unknown}){
+ const t=c.initialLoadReadiness?.loadedFetchTerminals;
+ if(t===undefined)return !cap||cap.loadSettlement===undefined||cap.loadSettlement==='NATURAL';
+ return !!t&&t.schema==='LOADED_FETCH_TERMINALS_V1'&&typeof t.pw==='string'&&typeof t.cdp==='string'&&
+  /^[FC]{1,32}$/u.test(t.pw)&&/^[FC]{1,32}$/u.test(t.cdp)&&t.pw.length===t.cdp.length&&
+  t.pw.split('C').length===t.cdp.split('C').length&&t.verified===true&&c.initialLoadHandoffVerified===true&&
+  c.initialLoadReadiness?.status==='QUIET_BEFORE_INFORMATION'&&c.initialLoadReadiness?.pendingRequests===0&&
+  (!cap||!!cap.loadSettlement&&digest(t)===digest(cap.loadSettlement));
+}
 /** A completed DOM capture is not the final page/abort-cleanup outcome. */
 export const listingCaptureFinalGuardClear=(c:Record<string,unknown>,reportRunId?:string,reportGeneratedAt?:string)=>{
  const d=c.informationDiagnostics as Record<string,any>|undefined,t=d?.termination;
@@ -30,7 +39,7 @@ export const listingCaptureFinalGuardClear=(c:Record<string,unknown>,reportRunId
  const legacy=calendar&&runTime<=cutoff&&Number.isFinite(generated)&&generated<=cutoff;
  const legacyFormat=d===undefined||(d!==null&&typeof d==='object'&&!Array.isArray(d)&&(d.schema===undefined||d.schema==='BOOKING_INFORMATION_LIFECYCLE_DIAGNOSTICS_V1'));
  const owned=d?.schema==='BOOKING_INFORMATION_LIFECYCLE_DIAGNOSTICS_V2'?(d.lifecycle==='FINAL'&&d.failure===null&&d.overflow===false&&d.counts?.unmatched===0&&d.counts?.abortFailed===0&&d.counts?.abortPending===0&&t?.mode==='OWNED_PROCESS_KILL'&&t.owned===true&&t.planned===true&&t.terminationStarted===true&&t.verified===true&&t.processExited===true&&t.serverClosed===true&&t.clientDisconnected===true&&t.unexpectedDisconnect===false):legacy&&legacyFormat;
- return owned&&c.pageFinalBlockStateVerified===true&&c.informationFailureCode==null&&c.pageFinalBlockReason==null&&c.blockReason==null;
+ return owned&&verifiedLoadSettlement(c)&&c.pageFinalBlockStateVerified===true&&c.informationFailureCode==null&&c.pageFinalBlockReason==null&&c.blockReason==null;
 };
 export function listingRowFinalGuardFailure(r:ListingCanonicalRow,reports:ReadonlyMap<string,Record<string,any>>,asOf:number):string|null{
  const slot=/\/auto-runner-market-refresh-rotating\/(\d{8}_\d{6})\//u.exec(r.raw.debug_artifact_path??'')?.[1];if(!slot)return null;
@@ -64,6 +73,8 @@ export function classifyListingCanonicalRow(x:ListingCanonicalRow,asOf:number){c
  if(amount===null||!validatePrimaryPriceNumeric({source:h.source,propertyName:h.property_name,price:amount}).usable)reasons.push('PRIMARY_AMOUNT_UNVERIFIED');
  if(/per_person|per_head|charge_per_human|coupon_only|tax_only|price_ambiguous|data_quality_suspect|implausible|served_url_tuple_mismatch|request_tuple_mismatch|http_403|http_429|captcha_detected/iu.test([r.normalized_total_price_basis,r.source_tax_or_fee_classification,r.dp_exclusion_reason,r.warning_flags].join('|')))reasons.push('AMOUNT_ROLE_OR_DATA_QUALITY_UNVERIFIED');
  if(normalizeStatus(h.availability_status_raw)!=='available')reasons.push('LATEST_NOT_AVAILABLE_PRICE');
+ if(r.availability_status==='available_price_basis'&&(r.dp_exclusion_reason==='price_observation_unverified'||
+   r.source_classification==='booking_price_observation_excluded'))reasons.push('AMOUNT_ROLE_OR_DATA_QUALITY_UNVERIFIED');
  const labels=[r.source_classification,r.warning_flags,r.basis_note].join('|');
  const meal=/(?:meal_basis=meal_included|meal_included_plan_excluded|booking_meal_included)/u.test(labels)?'KNOWN_MEAL_INCLUDED':deriveMealBasis(h);
  const member=/(?:booking_member_conditional|(?:^|[;|])member_(?:only_price|conditional_price|price_detected)(?:[;|]|$))/u.test(labels)?'KNOWN_MEMBER_CONDITIONAL':'PUBLIC_STATUS_UNKNOWN';
