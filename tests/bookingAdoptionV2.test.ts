@@ -13,6 +13,11 @@ async function run(mode:string='normal'){
  const context=await createAnonymousBookingCaptureContext(browser,'synthetic'),page=await context.newPage();let external=0;
  let html=productFactsFixtureHtml(mode==='member'?'member':'normal').replace("aria-label='2027年1月15日(金) — 2027年1月16日(土)'",'').replace('>Dates</button>','><span data-testid="date-display-field-start">1月15日(金)</span> — <span data-testid="date-display-field-end">1月16日(土)</span></button>');
  if(mode==='modern')html=html.replace("class='hprt-table-cell-price'","class='new-price'").replace("class='prco-wrapper'","data-testid='price-and-discounted-price'");
+ if(mode.startsWith('rule:'))html=html.replace("class='hprt-table-cell-conditions'>","class='hprt-table-cell-conditions'>"+mode.slice(5)+" ");
+ if(mode==='rowAdult')html=html.replace('人数: 2','大人1名');
+ if(mode==='rowCount')html=html.replace('人数: 2','利用人数: 1');
+ if(mode==='rowOnly')html=html.replace("class='hprt-table-cell-conditions'>","class='hprt-table-cell-conditions'>大人1名利用限定 ");
+ if(mode==='rowMinimum')html=html.replace("class='hprt-table-cell-conditions'>","class='hprt-table-cell-conditions'>少なくとも2泊の滞在が必要です ");
  if(mode==='noRole')html=html.replace("class='prco-wrapper'","class='unknown'");
  if(mode==='mixedOptions')html=html.replace('</select>',"</select><select><option value='0'>0</option><option value='1'>1 (￥22,000)</option></select>");
  if(mode==='wrongYear')html=productFactsFixtureHtml('normal').replaceAll('2027年','2028年');
@@ -111,6 +116,20 @@ it('normal NR trigger and booking payment timing remain separate positive facts'
 it('full-year V5 capture still refuses duplicated final served tuple',async()=>{const x=await run('duplicateFullYear');expect(x.cap.requestUrlMatches).toBe(false);expect(x.cap.cells).toHaveLength(0);expect(x.cap.problems).toContain('SERVED_URL_TUPLE_MISMATCH_NO_INTERACTION');});
 
 it.each(['opaqueTokens','delayedPolicyClose','policyTitle'])('v5 retains independently proved selected2P quote (%s)',async mode=>{const x=await run(mode);expect(x.cap.cells).toHaveLength(1);expect(x.derived[0]?.tupleAndProductBound,JSON.stringify(x.cap)).toBe(true);expect(x.hardStop).toBe(false);expect(x.external).toBe(1);});
+it.each(['2連泊限定','連泊限定','1泊不可','１泊での宿泊はできません'])('refuses a multiday-only rate under a one-night search (%s)',async clause=>{
+ const x=await run('rule:'+clause);
+ expect(x.derived[0]?.reasons).toContain('SELECTED_NIGHT_COUNT_CONFLICT');
+});
+it('does not mistake a maximum or a discount for a mandatory minimum stay',async()=>{
+ const x=await run('rule:最大3泊まで。2泊以上なら割引');
+ expect(x.derived[0]?.reasons).not.toContain('SELECTED_NIGHT_COUNT_CONFLICT');
+});
+it.each(['rowAdult','rowCount','rowOnly','rowMinimum'])('rejects selected row conflicts despite a valid search header (%s)',async mode=>{
+ const x=await run(mode);
+ expect(x.cap.cells).toHaveLength(1);
+ expect(x.derived[0]?.reasons).toContain(mode==='rowMinimum'?'SELECTED_NIGHT_COUNT_CONFLICT':'SELECTED_QUOTE_PARTY_CONFLICT');
+ expect(x.derived[0]?.tupleAndProductBound).toBe(false);
+});
 it('opaque rate tokens never override an explicit selected quote party contradiction',async()=>{const x=await run('quotePartyConflict');expect(x.cap.cells).toHaveLength(1);expect(x.derived[0]?.reasons).toContain('SELECTED_QUOTE_PARTY_CONFLICT');expect(x.derived[0]?.tupleAndProductBound).toBe(false);});
 it('an uncloseable owned policy is a genuine cleanup stop',async()=>{const x=await run('uncloseablePolicy');expect(x.hardStop).toBe(true);expect(x.cap.blockStateVerified).toBe(false);expect(x.derived.filter(d=>d.tupleAndProductBound)).toHaveLength(0);});
 

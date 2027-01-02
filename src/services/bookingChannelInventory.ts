@@ -1,7 +1,7 @@
 import type {Page} from 'playwright';
 import {createHash} from 'node:crypto';
 import {canonicalJson} from './marketEvidenceSidecar';
-import {bookingServedTuple,bookingVisiblePartyV2,parseExplicitBookingStayLabels,usesFreshAnonymousBookingContext} from './bookingProductObservability';
+import {explicitDateField,readBookingDateFields,bookingServedTuple,bookingVisiblePartyV2,parseExplicitBookingStayLabels,usesFreshAnonymousBookingContext} from './bookingProductObservability';
 import type {BookingRateCellCapture} from './bookingRateCellEvidence';
 
 type Stay={propertySlug:string;checkin:string;checkout:string};
@@ -19,6 +19,7 @@ const noticePattern=new RegExp('現在当サイトでは、\\s*('+day+'\\s*[〜~
 // indicate scarcity. Strip presentation padding, including zero-width spaces.
 const compact=(v:string)=>clean(v).replace(/[\s\u200b-\u200f\u2060\ufeff]/gu,'');
 const contraindication=[
+ /(?:少なくとも|最低でも|最短で|少なくて(?:も)?|最小)[0-9一二三四五六七八九十]+(?:連)?泊|[0-9一二三四五六七八九十]+(?:連)?泊(?:以上)?(?:の|での)?(?:ご?(?:滞在|宿泊|利用|宿泊予約|予約))?(?:が|を|は)(?:必須|必要|要件|条件)/u,
  // The query terms themselves (2 guests / 1 room / 1 night) are not
  // restrictions. Reject a limit on party size or length of stay, including
  // compact notices with no explicit "minimum" or "occupancy" header.
@@ -124,6 +125,19 @@ export async function readBookingChannelZero(page:Page,stay:Stay):Promise<Channe
   return values;
  };
  const ds=await read(dates),ps=await read(parties);
+ // The notice and parent can agree even when a typed check-in field
+ // still belongs to a previous search. Do not infer a year by DOM order.
+ const typed=[];
+ for(let i=0;i<ds.length;i++){
+  const container=dates.nth(i);
+  const fields=await readBookingDateFields(container);
+  if(fields.some(f=>f.count>0)&&
+    (!explicitDateField(fields[0]!,'start',stay.checkin)||!explicitDateField(fields[1]!,'end',stay.checkout)))return null;
+  const title=clean(await container.getAttribute('title',{timeout:1000})??'');
+  if(title&&!['日付を選択','日付','Dates'].includes(title)&&!parseBookingChannelZero(body,title,ps[0]?.text??'',stay,tuple))return null;
+  if(await container.locator('time[datetime]:visible').count()!==fields.reduce((sum,f)=>sum+f.times.length,0))return null;
+  typed.push({fields,title});
+ }
  if(!ds.length||!ps.length||ps.some(p=>!bookingVisiblePartyV2(partyText(p.text))||
     p.aria&&!['宿泊人数の変更','宿泊人数と部屋数'].includes(p.aria)&&!bookingVisiblePartyV2(partyText(p.aria))))return null;
  const z=parseBookingChannelZero(body,ds[0]!.text,ps[0]!.text,stay,tuple);
@@ -131,7 +145,7 @@ export async function readBookingChannelZero(page:Page,stay:Stay):Promise<Channe
  if(await page.locator(roomControls).filter({visible:true}).count())return null;
  if(!z||page.url()!==startUrl||ds.some(d=>!parseBookingChannelZero(body,d.text,z.party,stay,tuple)||
     d.aria&&!['日付を選択','日付','Dates'].includes(d.aria)&&!parseBookingChannelZero(body,d.aria,z.party,stay,tuple)))return null;
- const scopeSha256=createHash('sha256').update(canonicalJson({scope:clean(scope),alerts:alerts.map(clean),adjacent:clean(visible.adjacent),panel:clean(panel)})).digest('hex');
+ const scopeSha256=createHash('sha256').update(canonicalJson({scope:clean(scope),alerts:alerts.map(clean),typed,adjacent:clean(visible.adjacent),panel:clean(panel)})).digest('hex');
  return {...z,review:{kind:screening,scopeSha256,alertCount:alerts.length}};
 }
 export function verifiedBookingChannelZero(cap:BookingRateCellCapture):boolean{

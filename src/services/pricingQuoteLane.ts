@@ -84,7 +84,12 @@ export function resolvePricingQuoteLane(env:Record<string,string|undefined>,inpu
    if(!old||Date.parse(old.lastAttemptAt!)<Date.parse(at))states.set(key,{source:'booking',propertySlug:slug,stayDate:date,lastAttemptAt:at,lastUsableAt:null,usableBasisVersion:null,retryAfter:null});
   };
   for(const [key,at]of input.lastCollectedAt){const [source,slug,date]=key.split('|');if(source==='booking'&&slug&&date)set(slug,date,at);}
-  stage='ATTEMPT_READ'; for(const r of readQuoteReservations(validatedAt,input.reservationRoot))set(r.propertySlug,r.stayDate,r.attemptAt);
+  stage='ATTEMPT_READ';
+  const cooling=new Set<string>();
+  for(const r of readQuoteReservations(validatedAt,input.reservationRoot)){
+   if(Date.parse(validatedAt)-Date.parse(r.attemptAt)<24*3600000)cooling.add(r.propertySlug+'|'+r.stayDate);
+   set(r.propertySlug,r.stayDate,r.attemptAt);
+  }
   const feedback=readObservedListingPlannerFeedback(env,{now:validatedAt,request});
   for(const s of feedback.states){
    if(!slugs.has(s.propertySlug)||!needs.has(s.stayDate))continue;
@@ -94,9 +99,12 @@ export function resolvePricingQuoteLane(env:Record<string,string|undefined>,inpu
    states.set(key,{...s,lastAttemptAt:s.lastAttemptAt??old?.lastAttemptAt??null});
   }
   const ownKeys=new Set<string>();
-  const protectedTargets=input.legacyTargets.filter(t=>{if(!isOwnPropertyName(t.canonical_property_name)||t.source!=='booking')return false;
+  // Do not count an already reserved request toward coverage. The real
+  // pair lock still rechecks the reservation immediately before dispatch.
+  const legacy=input.legacyTargets.filter(t=>t.source==='booking'&&!cooling.has(t.property_slug+'|'+t.stay_date));
+  const protectedTargets=legacy.filter(t=>{if(!isOwnPropertyName(t.canonical_property_name))return false;
    if(ownKeys.has(t.property_slug))return false;ownKeys.add(t.property_slug);return true;});
-  const urgent=input.legacyTargets.find(t=>t.source==='booking'&&!isOwnPropertyName(t.canonical_property_name)&&t.reason_codes.includes('near_term_dense'));
+  const urgent=legacy.find(t=>!isOwnPropertyName(t.canonical_property_name)&&t.reason_codes.includes('near_term_dense'));
   if(urgent)protectedTargets.push(urgent);
   stage='SELECTION'; const plan=planRegionalQuoteRotation({now:validatedAt,runDate:input.runDate,registry:registry.properties,needs:request.needs,states:[...states.values()],caps:input.caps,config:input.config,legacyProtected:protectedTargets,coverageFraction:0.5,freshHours:36,farDeadlineHours:168,...(feedback.minProperties===null?{}:{minComparisonProperties:feedback.minProperties})});
   // Preserve the existing ordinary per-property cap; this lane does not inherit the separate winter quota exception.

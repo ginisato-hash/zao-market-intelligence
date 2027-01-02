@@ -6,6 +6,17 @@ import {OBSERVED_LISTING_RELATIVE_V1} from './observedListingRelative';
 import {isOwnPropertyName} from './ownPropertyTargets';
 import {supplyOperatingGroup} from './bookingMarketSupply';
 const at=(s:string|null)=>s===null?-Infinity:Date.parse(s);
+function alternateOperators<T>(ranked:T[],slug:(target:T)=>string,alreadyRepresented=false){
+ const group:T[]=[],other:T[]=[];
+ for(const t of ranked)(supplyOperatingGroup(slug(t))?group:other).push(t);
+ const out:T[]=[];
+ let g=0,o=0;
+ while(out.length<ranked.length){
+  const preferGroup=(out.length+(alreadyRepresented?1:0))%3===0;
+  out.push(g<group.length&&(preferGroup||o===other.length)?group[g++]!:other[o++]!);
+ }
+ return out;
+}
 const stratum=(d:string,run:string)=>[bucket(d,run),d.slice(0,7),new Date(d+'T00:00:00Z').getUTCDay()].join('|');
 const bucket=(d:string,run:string)=>{const days=(Date.parse(d)-Date.parse(run))/86400000;return days<=14?'short':days<=90?'mid':'long';};
 export function planRegionalQuoteRotation(input:{now:string;runDate:string;registry:readonly RegionalProperty[];needs:readonly PricingQuoteNeed[];
@@ -35,6 +46,17 @@ export function planRegionalQuoteRotation(input:{now:string;runDate:string;regis
  const representative=new Map<string,RotatingTarget[]>();
  for(const t of candidates){const rows=representative.get(t.property_slug)??[];rows.push(t);representative.set(t.property_slug,rows);}
  const byAge=[...representative].sort(([a],[b])=>(propLast.get(a)??-Infinity)-(propLast.get(b)??-Infinity)||a.localeCompare(b));
+ // Only reorder identical last-attempt ages. Protect the older first visits
+ // and the coverage quota even if every available facility is related.
+ if(input.minComparisonProperties!==undefined){
+  for(let i=0;i<byAge.length;){
+   const age=propLast.get(byAge[i]![0])??-Infinity;
+   let end=i+1;
+   while(end<byAge.length&&(propLast.get(byAge[end]![0])??-Infinity)===age)end++;
+   if(end>i+1)byAge.splice(i,end-i,...alternateOperators(byAge.slice(i,end),p=>p[0]));
+   i=end;
+  }
+ }
  quota=Math.min(quota,representative.size);
  const rotationSlot=Math.floor(Date.parse(input.now)/(2*3600000)),stableSlugs=[...representative.keys()].sort();
  let coverage=0;
@@ -75,14 +97,8 @@ export function planRegionalQuoteRotation(input:{now:string;runDate:string;regis
    const ranked=[...free].sort((a,b)=>Number(f.known.has(b.property_slug))-Number(f.known.has(a.property_slug))||at(state.get(key(a))?.lastAttemptAt??null)-at(state.get(key(b))?.lastAttemptAt??null)||a.property_slug.localeCompare(b.property_slug));
    // Avoid allocating the tail of the page budget to a single operator.
    // First visits and comparison revisits stay inside the existing cooldown.
-   const related=ranked.filter(t=>supplyOperatingGroup(t.property_slug));
-   const other=ranked.filter(t=>!supplyOperatingGroup(t.property_slug));
    const groupedAlready=[...new Set([...f.recent,...represented])].some(slug=>supplyOperatingGroup(slug));
-   const ordered:RotatingTarget[]=[];
-   for(let i=0;related.length||other.length;i++){
-    const preferGroup=(i+(groupedAlready?1:0))%3===0;
-    ordered.push((preferGroup?related.shift()??other.shift():other.shift()??related.shift())!);
-   }
+   const ordered=alternateOperators(ranked,t=>t.property_slug,groupedAlready);
    const wanted:RotatingTarget[]=[];
    // Revisit valid first anchors even while they are fresh; the candidate planner
    // has already enforced the immutable 24h request cooldown.

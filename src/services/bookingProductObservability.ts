@@ -167,15 +167,19 @@ export async function readBookingMaterialRow(page:Page,blockId:string,v2=false){
    roomHref:anchor.getAttribute('href'),roomControls:anchor.getAttribute('aria-controls')};
  },{id:blockId.split('_')[0]!,v2});
 }
-export async function readBookingHeaderSnapshot(page:Page){
- const date=page.locator('#hp_availability_style_changes').getByTestId('searchbox-dates-container'),party=page.locator('#hp_availability_style_changes').getByRole('button',{name:/宿泊人数と部屋数/}),login=page.locator('header [data-testid="header-sign-in-button"],header a').filter({hasText:/^(?:ログイン|Sign in)$/u});
- const dateCount=await date.count(),partyCount=await party.count();if(dateCount!==1||partyCount!==1)throw Error('HEADER_CONTROL_NOT_UNIQUE');
+export async function readBookingDateFields(date:Locator){
  const dateFields=[];
  for(const id of ['date-display-field-start','date-display-field-end']as const){const f=date.getByTestId(id),count=await f.count(),visible=count===1&&await f.isVisible()&&await f.evaluate(e=>e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})&&e.closest('[aria-hidden="true"], [hidden]')===null);
   const times=visible?await f.evaluate(e=>[e,...e.querySelectorAll('time[datetime]')].filter(t=>t.matches('time[datetime]')&&t.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})&&t.getBoundingClientRect().width>0&&t.getBoundingClientRect().height>0&&t.closest('[aria-hidden="true"], [hidden]')===null).slice(0,3).map(t=>({value:t.getAttribute('datetime')?.slice(0,41)??'',text:(t as HTMLElement).innerText.slice(0,181)}))):[];
   dateFields.push({id,count,visible,text:visible?(await f.innerText({timeout:2000})).slice(0,181):'',aria:visible?(await f.getAttribute('aria-label'))?.slice(0,181)??null:null,
    title:visible?(await f.getAttribute('title'))?.slice(0,181)??null:null,times,unapprovedEmbeddedState:visible?await f.evaluate(e=>e.hasAttribute('data-date')||e.querySelector('input,select,[data-date]')!==null):true});
  }
+ return dateFields;
+}
+export async function readBookingHeaderSnapshot(page:Page){
+ const date=page.locator('#hp_availability_style_changes').getByTestId('searchbox-dates-container'),party=page.locator('#hp_availability_style_changes').getByRole('button',{name:/宿泊人数と部屋数/}),login=page.locator('header [data-testid="header-sign-in-button"],header a').filter({hasText:/^(?:ログイン|Sign in)$/u});
+ const dateCount=await date.count(),partyCount=await party.count();if(dateCount!==1||partyCount!==1)throw Error('HEADER_CONTROL_NOT_UNIQUE');
+ const dateFields=await readBookingDateFields(date);
  return {dateCount,partyCount,dateVisible:await date.isVisible(),partyVisible:await party.isVisible(),dateText:await date.innerText({timeout:2000}),dateAria:await date.getAttribute('aria-label'),expanded:await date.getAttribute('aria-expanded'),party:await party.getAttribute('aria-label'),partyText:await party.innerText({timeout:2000}),signedOutControlVisible:await login.count()===1&&await login.isVisible(),dateFields};
 }
 
@@ -204,7 +208,7 @@ export function parseExplicitBookingStayLabels(dateText:string,dateAria:string|n
  return {checkin:strings[0]!,checkout:strings[1]!};
 }
 type VisibleBookingDateField={id:string;count:number;visible:boolean;text:string;aria:string|null;title?:string|null;times?:readonly {value:string;text:string}[]};
-function explicitDateField(field:VisibleBookingDateField,role:'start'|'end',fromRange?:string){
+export function explicitDateField(field:VisibleBookingDateField,role:'start'|'end',fromRange?:string){
  const times=field.times??[];
  if(times.length>1||times.some(t=>typeof t.value!=='string'||!/^\d{4}-\d{2}-\d{2}$/u.test(t.value)))return null;
  // A semantic time must be a unique visible descendant of this exact typed

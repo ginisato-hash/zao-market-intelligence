@@ -24,6 +24,16 @@ it('binds a single visible notice to the hotel, screens restrictions on both sid
   const first=await readBookingChannelZero(page,stay);
   expect(first).toMatchObject({scope:'OTA_SEARCH_ONLY',physicalInventory:null,review:{kind:'AVAILABILITY_ADJACENT_ALERTS_V1',alertCount:0}});
   expect(await readBookingChannelZero(page,stay)).toEqual(first);
+  const typed=(time:string,title:string)=>render().replace('1月15日(金) — 1月16日(土)',
+   '<span data-testid="date-display-field-start" title="'+title+'"><time datetime="'+time+'">1月15日(金)</time></span> — <span data-testid="date-display-field-end">1月16日(土)</span>');
+  await page.setContent(typed('2027-01-15','2027年1月15日(金)'));
+  expect(await readBookingChannelZero(page,stay)).toMatchObject({scope:'OTA_SEARCH_ONLY',physicalInventory:null});
+  const checks=[];
+  for(const html of [typed('2026-01-15',''),typed('2027-01-15','2026年1月15日'),render('','少なくとも2泊の滞在が必要です')]){
+   await page.setContent(html);
+   checks.push(await readBookingChannelZero(page,stay)===null);
+  }
+  expect(checks).toEqual([true,true,true]);
   // Booking can nest the notice in #availability while the same hotel's
   // quantity picker lives in a sibling under the outer availability panel.
   const nested=(sibling:string)=>render().replace('<section id="availability">',

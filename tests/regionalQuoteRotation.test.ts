@@ -11,6 +11,22 @@ const needs=['2026-11-01','2027-02-14','2028-11-01'].map(d=>({stayDate:d,admitte
 const property=(i:number):RegionalProperty=>({physicalId:'p'+i,canonicalName:'regional-non-primary-'+i,aliases:[],category:'pension',regionVersion:'region-v1',regionStatus:'EXISTING_VERIFIED_REGION',regionEvidence:['already-verified-source'],own:false,businessStatus:'UNKNOWN',twoPerson:'UNKNOWN',mappings:[{source:'booking',canonical_property_name:'regional-non-primary-'+i,property_slug:'new-property-'+i,tier:'tier_monitor_only',enabled_for_live:true,verified_mapping:true,verification_note:'verified'}],identityPending:[],primarySource:'booking',unavailableReason:null});
 const base=()=>({now,runDate:date,registry:Array.from({length:9},(_,i)=>property(i)),needs,states:[] as UsefulQuoteState[],caps,config:{public_holidays:{},long_weekend_dates:new Set<string>(),peak_periods:[]},legacyProtected:[] as RotatingTarget[],coverageFraction:0.5,freshHours:36,farDeadlineHours:168});
 describe('same-stay decision groups inside existing regional quotas',()=>{
+ it('spreads a tied first coverage across operators before spending the last three slots',()=>{
+  const names=['hammond-takamiya','ji-tian-wu-shan-xing-shi','jurin','z-a','z-b','z-c'];
+  const registry=names.map((name,i)=>{
+   const p=property(i);return {...p,mappings:p.mappings.map(row=>({...row,property_slug:name}))};
+  });
+  const stays=['2027-01-10','2027-01-17'];
+  const plan=planRegionalQuoteRotation({...base(),registry,minComparisonProperties:3,
+   caps:{...caps,total_pages_per_run:6,booking_pages_per_run:6},needs:stays.map((stayDate,i)=>({
+    ...needs[0]!,stayDate,priceDecisionEligible:true,decisionImpact:i?0.1:1
+   }))});
+  const focus=plan.selected.filter(t=>t.stay_date===stays[0]);
+  expect(plan.coverageSelected).toBe(3);
+  expect(plan.selected.length).toBeLessThanOrEqual(6);
+  expect(focus.length).toBeGreaterThanOrEqual(3);
+  expect(focus.filter(t=>names.slice(0,3).includes(t.property_slug)).length*2).toBeLessThanOrEqual(focus.length);
+ });
  it('spends the existing budget across operator groups for high-impact stays and retains own monitoring',()=>{
   const x=base(),slugs=['hammond-takamiya','jurin','lucent-takamiya','meitoya-sou','shinzanso-takamiya'];
   const registry=Array.from({length:23},(_,i)=>{

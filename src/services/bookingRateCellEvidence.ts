@@ -29,6 +29,29 @@ export interface BookingRateCellCapture {
 }
 const isoDate=(s:string)=>/^\d{4}-\d{2}-\d{2}$/u.test(s)&&Number.isFinite(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
 const yen=(s:string)=>[...s.matchAll(/[￥¥]\s*([\d,]+)/gu)].map(m=>Number(m[1]!.replace(/,/gu,''))).filter(Number.isSafeInteger);
+// A search for two adults does not prove that a particular rate can be
+// booked for two. Counts labelled as room capacity are not the selected party.
+function rowStayConflict(value:string){
+ const text=value.normalize('NFKC').replace(/[\s\u200b-\u200f\u2060\ufeff]/gu,'');
+ // Limits on a different offer or conditional discounts are not the number of
+ // nights of this quote. Explicit minimum stays take priority over such text.
+ const multiple='(?:[2-9]|\\d{2,}|[二三四五六七八九十]+)(?:連)?泊';
+ if(/(?:連泊|連泊プラン)(?:が|の方|のご利用)?(?:のみ|限定|必須|が必要|専用)|(?:1|一)泊(?:のみ)?(?:の|での)?(?:ご?(?:宿泊|利用|予約))?(?:は|が)?(?:不可|できません|お断り|受付不可)|(?:minimumstay|atleast)(?:of)?(?:[2-9]|\d{2,})nights?/iu.test(text))return true;
+ if(new RegExp('(?:最低|最短|少なくとも|最小)(?:でも|宿泊日数(?:は|:)?|宿泊数(?:は|:)?)?'+multiple,'u').test(text))return true;
+ const other=text.replace(/(?:最大|最長|上限)(?:で|は)?\d+連?泊(?:まで)?|\d+連?泊(?:以上)?(?:なら|すると|で)(?:\d+%)?(?:割引|オフ)|キャンセル料(?:は|:)?\d+泊分/gu,'');
+ return new RegExp('(?<![0-9])'+multiple+'(?!につき|当たり|あたり)','u').test(other);
+}
+function rowPartyConflict(occupancy:string,conditions:string){
+ const labels=[occupancy,conditions].map(v=>v.normalize('NFKC').replace(/[\u200b-\u200f\u2060\ufeff]/gu,''));
+ if(labels.some(bookingSelectedQuotePartyConflict))return true;
+ for(const label of labels){
+  for(const m of label.matchAll(/(?:^|[・。,\s])(?:ご?利用|宿泊|予約)?人数\s*[:：]\s*(\d+)|(\d+)\s*(?:名|人)様?\s*(?:様?での|で|の)?(?:ご?利用|ご?宿泊|ご?予約)?(?:限定|のみ|専用)/gu)){
+   if(Number(m[1]??m[2])!==2)return true;
+  }
+  if(/お?一人(?:様)?(?:での|で|の)?(?:ご?利用|ご?宿泊)?(?:限定|のみ|専用)|シングルユース|single[- ]occupancy\s+only/iu.test(label))return true;
+ }
+ return false;
+}
 export function deriveBookingRateCell(cap:BookingRateCellCapture,cell:BookingRateCell){
   const reasons:string[]=[],m=/^(\d+)_(\d+)_(\d+)_(\d+)_(\d+)$/u.exec(cell.blockId);
   const v2=cap.parserVersion==='booking-rate-cell-v5';
@@ -46,8 +69,8 @@ export function deriveBookingRateCell(cap:BookingRateCellCapture,cell:BookingRat
   if(cap.selectedCalendarEvidence!==undefined){const stay=parseBookingSelectedCalendarEvidence(cap.selectedCalendarEvidence);if(cap.parserVersion!=='booking-rate-cell-v4'||!stay||stay.checkin!==cap.displayedCheckin||stay.checkout!==cap.displayedCheckout||stay.checkin!==cap.request.checkin||stay.checkout!==cap.request.checkout||cap.request.adults!==2||cap.request.children!==0||cap.request.rooms!==1||cap.request.currency!=='JPY'||cap.requestUrlMatches!==true||typeof cap.displayedParty!=='string'||cap.displayedParty.normalize('NFKC').trim().replace(/\s+/gu,' ')!==cap.selectedCalendarEvidence.party.normalize('NFKC').trim().replace(/\s+/gu,' '))reasons.push('SELECTED_CALENDAR_EVIDENCE_INVALID');}
   if((cap.parserVersion==='booking-rate-cell-v4'||v2)&&cell.oneRoomOptionEnabled!==true)reasons.push('ONE_ROOM_QUANTITY_NOT_SELECTABLE');
   if(cap.parserVersion==='booking-rate-cell-v4'||v2){if(!Array.isArray(cell.rowProblems)||cell.rowProblems.length>5)reasons.push('ROW_STATUS_UNVERIFIED');else if(cell.rowProblems.length)reasons.push(...cell.rowProblems);}
-  if(v2&&bookingQuoteHasNightConflict(cell.priceText+' '+(cell.priceRoleText??'')))reasons.push('SELECTED_NIGHT_COUNT_CONFLICT');
-  if(v2&&bookingSelectedQuotePartyConflict(cell.priceText+' '+(cell.priceRoleText??'')))reasons.push('SELECTED_QUOTE_PARTY_CONFLICT');
+  if(v2&&(bookingQuoteHasNightConflict(cell.priceText+' '+(cell.priceRoleText??''))||[cell.conditionsText,cell.occupancyText].some(rowStayConflict)))reasons.push('SELECTED_NIGHT_COUNT_CONFLICT');
+  if(v2&&(bookingSelectedQuotePartyConflict(cell.priceText+' '+(cell.priceRoleText??''))||rowPartyConflict(cell.occupancyText,cell.conditionsText)))reasons.push('SELECTED_QUOTE_PARTY_CONFLICT');
   if(!cell.roomName||!cell.roomText.includes(cell.roomName)||!v2&&!/人数:\s*2\b/u.test(cell.occupancyText))reasons.push('ROOM_OR_OCCUPANCY_UNBOUND');
   const roleText=cap.parserVersion!=='booking-rate-cell-v2'?cell.priceRoleText??'':cell.priceText;
   const pair=/元の料金\s*[￥¥]\s*([\d,]+)\s*現在の料金\s*[￥¥]\s*([\d,]+)/u.exec(roleText);

@@ -46,6 +46,18 @@ it('persists a pre-request reservation so a failed/crashed request still has coo
  const text=JSON.stringify(readQuoteReservations(at,f.root));expect(text).not.toMatch(/price|guest|bookingId|token|url/i);
 });
 
+it('assigns the urgent slot to the next eligible target after a previous attempt without reclaiming it',()=>{
+ const f=setup(),first=resolvePricingQuoteLane(f.env,f.input);
+ const urgent=first.targets.filter(t=>t.property_slug!=='xi-raku').slice(0,2).map(t=>({...t,reason_codes:['near_term_dense']}));
+ expect(urgent).toHaveLength(2);
+ expect(first.reserve!(urgent[0]!,at)).toBe(true);
+ const next=resolvePricingQuoteLane(f.env,{...f.input,legacyTargets:urgent});
+ expect(next.status).toBe('READY');
+ const preserved=next.targets.filter(t=>t.reason_codes.includes('PRESERVED_MONITORING_ALLOCATION'));
+ expect(preserved.map(t=>t.property_slug+'|'+t.stay_date)).toEqual([urgent[1]!.property_slug+'|'+urgent[1]!.stay_date]);
+ expect(next.targets.some(t=>t.property_slug===urgent[0]!.property_slug&&t.stay_date===urgent[0]!.stay_date)).toBe(false);
+ expect(readQuoteReservations(at,f.root)).toHaveLength(1);
+});
 it('two plans resolved before either request cannot reserve the same pair within 24h',()=>{
  const f=setup(),first=resolvePricingQuoteLane(f.env,f.input),second=resolvePricingQuoteLane(f.env,f.input),target=first.targets[0]!;
  expect(first.reserve!(target,at)).toBe(true);expect(second.reserve!(target,at)).toBe(false);
