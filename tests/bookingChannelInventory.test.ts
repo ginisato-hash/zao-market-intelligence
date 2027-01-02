@@ -20,6 +20,12 @@ it('keeps a dated roomless notice with no price and no hotel-wide claim',()=>{
 });
 it.each(['×','残り0室','料金の表示ができません',notice+notice,notice+'休館',notice+'2泊以上のご予約',
  notice.replaceAll('2027','2026'),notice.replace('(日)','(月)'),notice.replace('24日','25日')])('refuses %s',text=>expect(parsed(text)).toBeNull());
+it.each(['最低2泊','2 泊以上必要','2泊から予約可','連泊限定','最低２泊','売止め','売り止め','販売休止','受付終了',
+ '販売開始前','ご予約の受付を停止','検索条件に合うお部屋がありません','人数が多すぎます','検索エラー','条件に合致しません',
+ '閉館','臨時休業','チェックイン不可','Minimum length of stay','Closed for arrival','アクセス拒否','読み込みに失敗',
+ '空室あり','残り 1 室','あと２室','残りわずか','今すぐ予約','Only 3 rooms left'])('rejects mixed notices with %s',warning=>{
+ expect(parsed(warning+notice)).toBeNull();expect(parsed(notice+warning)).toBeNull();
+});
 it('requires concordant date/party, no day rollover or inference',()=>{
  for(const date of ['日付を選択',label.replace('23','22'),label.replace('日(日)','日(火)')])expect(parsed(notice,date)).toBeNull();
  for(const who of ['','大人1名・子供1名・1部屋',party+' 2部屋'])expect(parsed(notice,label,who)).toBeNull();

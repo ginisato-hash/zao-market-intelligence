@@ -12,7 +12,7 @@ async function pageSession(phase?:Parameters<typeof observeBookingCurrentDocumen
   },async detach(){}
  });
  const url='https://www.booking.com/hotel/jp/synthetic.ja.html?checkin=2027-01-15&checkout=2027-01-16&group_adults=2&group_children=0&no_rooms=1&selected_currency=JPY';
- const page={context:()=>({newCDPSession:async()=>session}),url:()=>url} as unknown as Page;
+ const page={evaluate:async()=>true,context:()=>({newCDPSession:async()=>session}),url:()=>url} as unknown as Page;
  const watch=await observeBookingCurrentDocument(page,phase);
  session.emit('Network.responseReceived',{type:'Document',requestId:'doc',frameId:'main',loaderId:'current',response:{status:200,url}});
  const tuple={propertySlug:'synthetic',checkin:'2027-01-15',checkout:'2027-01-16'};
@@ -21,6 +21,34 @@ async function pageSession(phase?:Parameters<typeof observeBookingCurrentDocumen
   {requestId,frameId,loaderId,type:'Fetch',request:{method:'POST',url:'redacted-origin',postData:'secret-test-marker'}});
  return {session,watch,post,bound:bound!,tuple};
 }
+it.each(['normal','foreign','redirect','unconfirmed','extra','wrongLoader','wrongFrame','late'])('checks every leg through Page.stopLoading (%s)',async mode=>{
+ const {watch,session,post,bound}=await pageSession(()=>'draining');
+ let stopped=0;const previous=session.send;
+ session.send=async method=>{
+  if(method==='Page.stopLoading'){
+   stopped++;
+   if(mode==='redirect')post('a');
+   session.emit('Network.loadingFinished',{requestId:'b'});
+   if(mode!=='late')session.emit('Network.loadingFailed',{requestId:mode==='foreign'?'other':'a',
+    ...(mode==='unconfirmed'?{}:{canceled:true})});
+   if(mode==='extra'){
+    post('other');session.emit('Network.loadingFailed',{requestId:'other',canceled:false});
+   }
+  }
+  return previous(method);
+ };
+ post('a',mode==='wrongLoader'?'prior':'current',mode==='wrongFrame'?'other':'main');post('b');
+ const check=await bound.stopLoadedFetches(2,()=>true,performance.now()+2000);
+ if(mode==='wrongLoader'||mode==='wrongFrame'){expect(check).toBeNull();expect(stopped).toBe(0);}
+ else{
+  expect(stopped).toBe(1);expect(check).toBeTypeOf('function');
+  if(mode==='late'||mode==='foreign'){
+   expect(check!()).toBe('');
+   if(mode==='late'){session.emit('Network.loadingFailed',{requestId:'a',canceled:true});expect(check!()).toBe('CF');}
+  }else expect(check!()).toBe(mode==='normal'?'CF':mode==='unconfirmed'?'?F':'?');
+ }
+ await watch.dispose();
+});
 it('separates document loaders, redirects and terminal events without persisting request details',async()=>{
  const {session,watch,post}=await pageSession();
  post('id1','old');post('id2');post('id3','child','frame');post('id4');post('id5');post('id5');

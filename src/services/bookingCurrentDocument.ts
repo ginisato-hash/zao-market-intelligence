@@ -44,8 +44,9 @@ function observeInitialPostFetch(session:import('playwright').CDPSession,mainFra
    const group=[...open.values()],stopAt=legs.length;
    if(group.some(leg=>leg.loader!==loader||leg.outcome!=='pending'))return null;
    // A redirect, lost id, detach or unknown failure cannot count as a cancellation.
-   return ()=>overflow||legs.slice(stopAt).some(leg=>leg.header!==null||leg.outcome==='finished'||
-    leg.outcome==='superseded'||leg.outcome==='failedUnknownCancel')?'?':open.size?'':group.map(leg=>
+   // A fresh protocol leg cannot be matched to a denied Playwright route via
+   // counts. Reject even a headerless failure outside the frozen set.
+   return ()=>overflow||legs.length!==stopAt?'?':open.size?'':group.map(leg=>
     leg.outcome==='finished'?'F':leg.outcome==='canceled'?'C':'?').join('');
   },
   snapshot(loader:string|null){
