@@ -24,7 +24,28 @@ it('binds a single visible notice to the hotel, screens restrictions on both sid
   const first=await readBookingChannelZero(page,stay);
   expect(first).toMatchObject({scope:'OTA_SEARCH_ONLY',physicalInventory:null,review:{kind:'AVAILABILITY_ADJACENT_ALERTS_V1',alertCount:0}});
   expect(await readBookingChannelZero(page,stay)).toEqual(first);
+  // Booking can nest the notice in #availability while the same hotel's
+  // quantity picker lives in a sibling under the outer availability panel.
+  const nested=(sibling:string)=>render().replace('<section id="availability">',
+   '<section id="hp_availability_style_changes">'+sibling+'<section id="availability">')
+   .replace('</section>','</section></section>');
+  const room='<select name="nr_rooms_9"><option>1</option></select>';
+  await page.setContent(nested('<div hidden>'+room+'</div>'));
+  expect(await readBookingChannelZero(page,stay)).toMatchObject({scope:'OTA_SEARCH_ONLY',physicalInventory:null});
+  for(const conflict of [room,'<button data-testid="room-quantity-select">1</button>',
+   '<div id="hprt-table"><div data-block-id="ab">1</div></div>',
+   '<div data-testid="availability-table"><div data-room-id="ab">1</div></div>',
+   '<div aria-hidden="true">'+room+'</div>']){
+   await page.setContent(nested(conflict));
+   expect(await readBookingChannelZero(page,stay),'nested availability conflict '+conflict).toBeNull();
+  }
+  await page.setContent(nested('<div id="room-picker"></div>'));
+  await page.locator('#room-picker').evaluate((el,html)=>{el.attachShadow({mode:'open'}).innerHTML=html},room);
+  expect(await readBookingChannelZero(page,stay),'visible shadow picker').toBeNull();
+  await page.setContent(nested(''));
+  expect(await readBookingChannelZero(page,stay)).toEqual(first);
   const variants=[render('<p>最低2泊</p>'),render('<p>ご予約の受付を停止</p>'),
+   render(room),render().replace('</body>',room+'</body>'),
    render('<div role="alert">検索エラー</div>'+'<p>案内</p>'.repeat(950)),
    render('<p aria-hidden="true">'+notice+'</p>'),render('<p style="opacity:0">'+notice+'</p>'),
    render('','<p>空室あり</p>'),render('','<p>2泊以上の予約限定</p>'),render('','<select name="nr_rooms_1"><option>1</option></select>'),

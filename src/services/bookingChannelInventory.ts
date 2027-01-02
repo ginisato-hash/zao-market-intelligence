@@ -70,7 +70,8 @@ export async function readBookingChannelZero(page:Page,stay:Stay):Promise<Channe
  // hotel's status in recommendation cards, or infer a result from no rows.
  const notice=page.getByText(/現在当サイトでは、.*この宿泊施設の空室がありません。/su).filter({visible:true});
  if(await notice.count()!==1)return null;
- const visible=await notice.evaluate(e=>{
+ const roomControls='#hprt-table [data-block-id],select[name^="nr_rooms_"],[data-testid="room-quantity-select"],[data-testid="availability-table"] [data-room-id]';
+ const visible=await notice.evaluate((e,selectors)=>{
   // Inline page callbacks only. The production tsx transform wraps named
   // local functions with a Node helper that is not defined in the page.
   const visibility={checkOpacity:true,checkVisibilityCSS:true},hidden='[aria-hidden="true"],[hidden]';
@@ -86,14 +87,15 @@ export async function readBookingChannelZero(page:Page,stay:Stay):Promise<Channe
   }
   const headings=Array.from(document.querySelectorAll('h1,h2,h3,h4,[role="heading"]')).filter(el=>
    el.checkVisibility(visibility)&&!el.closest(hidden)&&el.getBoundingClientRect().height>0&&Boolean(el.compareDocumentPosition(e)&Node.DOCUMENT_POSITION_FOLLOWING));
-  const section=e.closest('#hp_availability_style_changes,#availability');
+  const section=[...document.querySelectorAll('#hp_availability_style_changes,#availability')].find(node=>node.contains(e));
   const start=body.lastIndexOf('空室状況',at),related=/選択した日程で予約可能な類似施設|他の宿泊施設|おすすめの宿泊施設|その他の宿泊施設|近くの宿泊施設/u;
   if(start<0||related.test(body.slice(start,at))||!section&&headings.at(-1)?.textContent?.trim()!=='空室状況'||
     e.closest('[data-testid="property-card"],[data-testid="recommendations"],[aria-busy="true"]'))return null;
   const scope=body.slice(start).split(related)[0]!;
   if(scope.length>8000||!scope.includes(content))return null;
-  const controls=(section??document).querySelectorAll('#hprt-table [data-block-id],select[name^="nr_rooms_"],[data-testid="room-quantity-select"],[data-testid="availability-table"] [data-room-id]');
-  if([...controls].some(el=>el.checkVisibility(visibility)&&!el.closest(hidden)))return null;
+  // A picker can sit alongside a nested notice or in a separate panel.
+  // aria-hidden alone does not make a visible purchase control disappear.
+  if([...document.querySelectorAll(selectors)].some(el=>el.checkVisibility(visibility)))return null;
   const warnings=[...document.querySelectorAll<HTMLElement>('[role="alert"],[aria-live="assertive"],[data-testid*="error"],[data-testid*="restriction"],[aria-invalid="true"]')].filter(el=>el.checkVisibility(visibility)&&!el.closest(hidden));
   if(warnings.length>24||warnings.some(w=>w.getAttribute('aria-invalid')==='true'||
    /error|restriction/iu.test(w.getAttribute('data-testid')??'')||!w.innerText.trim()||w.innerText.length>2000))return null;
@@ -103,7 +105,7 @@ export async function readBookingChannelZero(page:Page,stay:Stay):Promise<Channe
   const panel=section instanceof HTMLElement?section.innerText.split(related)[0]!:'';
   if(panel.length>16000||panel&&!panel.includes(content))return null;
   return {content,scope,adjacent,panel,alerts:warnings.map(w=>w.innerText)};
- },undefined,{timeout:1500});
+ },roomControls,{timeout:1500});
  if(!visible||[visible.scope,visible.adjacent,visible.panel,...visible.alerts].some(restricted))return null;
  const {content:body,scope,panel,alerts}=visible;
  if([scope,visible.adjacent,panel,...alerts].some(offers))return null;
@@ -125,6 +127,8 @@ export async function readBookingChannelZero(page:Page,stay:Stay):Promise<Channe
  if(!ds.length||!ps.length||ps.some(p=>!bookingVisiblePartyV2(partyText(p.text))||
     p.aria&&!['宿泊人数の変更','宿泊人数と部屋数'].includes(p.aria)&&!bookingVisiblePartyV2(partyText(p.aria))))return null;
  const z=parseBookingChannelZero(body,ds[0]!.text,ps[0]!.text,stay,tuple);
+ // Also catch late controls and open shadow trees after inspecting the search fields.
+ if(await page.locator(roomControls).filter({visible:true}).count())return null;
  if(!z||page.url()!==startUrl||ds.some(d=>!parseBookingChannelZero(body,d.text,z.party,stay,tuple)||
     d.aria&&!['日付を選択','日付','Dates'].includes(d.aria)&&!parseBookingChannelZero(body,d.aria,z.party,stay,tuple)))return null;
  const scopeSha256=createHash('sha256').update(canonicalJson({scope:clean(scope),alerts:alerts.map(clean),adjacent:clean(visible.adjacent),panel:clean(panel)})).digest('hex');
