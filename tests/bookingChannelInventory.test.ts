@@ -23,6 +23,7 @@ it.each(['×','残り0室','料金の表示ができません',notice+notice,not
 it.each(['最低2泊','2 泊以上必要','2泊から予約可','連泊限定','最低２泊','売止め','売り止め','販売休止','受付終了',
  '販売開始前','ご予約の受付を停止','検索条件に合うお部屋がありません','人数が多すぎます','検索エラー','条件に合致しません',
  '閉館','臨時休業','チェックイン不可','Minimum length of stay','Closed for arrival','アクセス拒否','読み込みに失敗',
+ '残室数：1室','空室数は２','予約可能室数 3 室','残り客室数 １室','残室数：わずか','空き部屋数 1','ご予約可能なお部屋：2室',
  '空室あり','残り 1 室','あと２室','残りわずか','今すぐ予約','Only 3 rooms left'])('rejects mixed notices with %s',warning=>{
  expect(parsed(warning+notice)).toBeNull();expect(parsed(notice+warning)).toBeNull();
 });

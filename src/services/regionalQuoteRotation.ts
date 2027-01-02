@@ -88,7 +88,10 @@ export function planRegionalQuoteRotation(input:{now:string;runDate:string;regis
    return {date,rows,known,revisits,last,recent,impact:impact.get(date)??0};
   }).sort((a,b)=>Number(b.revisits.length>0)-Number(a.revisits.length>0)||
    Number(a.recent.size>=min)-Number(b.recent.size>=min)||Number(b.known.size>0)-Number(a.known.size>0)||
-   b.impact-a.impact||a.last-b.last||a.date.localeCompare(b.date));
+   // Cycle through already sampled stays before repeatedly spending the
+   // comparison quota on the same high-impact stays with no usable prices.
+   // Attempts only drive ordering. They do not count as price evidence.
+   (a.recent.size>=min&&!a.known.size?a.last-b.last:0)||b.impact-a.impact||a.last-b.last||a.date.localeCompare(b.date));
   let extended=0;
   for(const f of facts){
    const selectedHere=()=>selected.filter(t=>t.source==='booking'&&!isOwnPropertyName(t.property_slug)&&t.stay_date===f.date);

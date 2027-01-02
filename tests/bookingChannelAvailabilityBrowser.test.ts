@@ -68,7 +68,7 @@ it('binds a single visible notice to the hotel, screens restrictions on both sid
     'シングルユース限定','1泊のみのご宿泊はお断り','1泊の予約は受付不可','2名利用不可','大人1人まで',
     'Single occupancy only','Maximum occupancy: 1 adult', 'one-night stays are not permitted', 'min. 2 guests']
     .map(s=>render('','<p>'+s+'</p>')),
-   ...['残り1室','残り １ 部屋','残室：1','空室が1室あります','空きがあと2部屋','空室は残り１部屋です',
+   ...['残室数：1室','空室数 ２','予約可能室数は：1室','販売可能客室数2室','残り1室','残り １ 部屋','残室：1','空室が1室あります','空きがあと2部屋','空室は残り１部屋です',
     '最低でも２泊','現在販売しておりません','当日のご予約は承れません','販売期間外です','まだ受付が始まっていません',
     'ご予約を受け付けておりません','ご利用人数ではご宿泊いただけません'].map(s=>render('<p>'+s+'</p>'))];
   for(const [i,html] of variants.entries()){

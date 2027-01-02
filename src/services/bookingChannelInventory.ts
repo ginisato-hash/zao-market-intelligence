@@ -38,7 +38,10 @@ const contraindication=[
 ];
 const restricted=(v:string)=>{const s=compact(v);return contraindication.some(pattern=>pattern.test(s));};
 const screening='AVAILABILITY_ADJACENT_ALERTS_V1' as const;
-const offers=(v:string)=>/(?:空室|空き(?:部屋)?)(?:が|は|:)?(?:(?:あり|有り)(?!ません|得ません)|[1-9]\d*(?:室|部屋))|残(?:り|室)(?:は|が|:)?(?:わずか|僅か|あと|[1-9]\d*)|あと[1-9]\d*(?:室|部屋)|(?:今すぐ|この(?:部屋|客室)を)予約|[1-9]\d*(?:室|部屋)(?:空いて|ご?予約可能)|予約可能な(?:お部屋|客室)|only[1-9]\d*(?:rooms?|left)|rooms?available/iu.test(compact(v));
+// Positive inventory counters can be the only evidence of a simultaneous
+// offer when the selectable rate table has not yet appeared.
+const positiveCounter=/(?:残室|空室|空き(?:部屋|客室)|残り(?:部屋|客室)|(?:ご?予約|販売)可能(?:な)?(?:部屋|客室|室))数[はが:=]{0,2}(?:残り|あと)?(?:わずか|僅か|0*[1-9]\d*|[一二三四五六七八九十]+(?:室|部屋))/u;
+const offers=(v:string)=>positiveCounter.test(compact(v))||/(?:空室|空き(?:部屋)?)(?:が|は|:)?(?:(?:あり|有り)(?!ません|得ません)|[1-9]\d*(?:室|部屋))|残(?:り|室)(?:は|が|:)?(?:わずか|僅か|あと|[1-9]\d*)|あと[1-9]\d*(?:室|部屋)|(?:今すぐ|この(?:部屋|客室)を)予約|[1-9]\d*(?:室|部屋)(?:空いて|ご?予約可能)|予約可能な(?:お部屋|客室)|only[1-9]\d*(?:rooms?|left)|rooms?available/iu.test(compact(v));
 
 // A search narrowed to one room or rate cannot establish availability across
 // this OTA. Accept the query constructed by buildBookingRenderedDomUrl only.

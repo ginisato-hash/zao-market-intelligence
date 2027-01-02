@@ -45,6 +45,28 @@ describe('same-stay decision groups inside existing regional quotas',()=>{
   for(const t of p.selected)expect(p.selected.filter(s=>s.property_slug===t.property_slug).length).toBeLessThanOrEqual(2);
  });
  const grouped=()=>({...base(),caps:{...caps,total_pages_per_run:12,booking_pages_per_run:12},minComparisonProperties:3,needs:[...needs,{...needs[0]!,stayDate:'2027-01-10',priceDecisionEligible:true}]});
+ it('rotates already attempted groups by age when there is no usable price, without counting attempts as quotes',()=>{
+  const x=grouped(), newer='2027-01-10',older='2027-01-11';
+  x.needs.push({...x.needs.at(-1)!,stayDate:older,decisionImpact:0.2});
+  const attempts=(stayDate:string,hours:number)=>[0,1,2].map(n=>({
+   source:'booking' as const,propertySlug:'new-property-'+n,stayDate,
+   lastAttemptAt:new Date(Date.parse(now)-hours*3600000).toISOString(),
+   lastUsableAt:null,usableBasisVersion:null,retryAfter:null,
+  }));
+  x.states=[...attempts(newer,1),...attempts(older,10)];
+  const p=planRegionalQuoteRotation(x);
+  expect(p.decisionGroups[0]?.stayDate).toBe(older);
+  expect(p.usableListingObservations).toBe(0);
+  expect(p.coverageSelected).toBe(6);
+  expect(p.selected.some(t=>[newer,older].includes(t.stay_date)&&/^new-property-[012]$/.test(t.property_slug))).toBe(false);
+  x.states=[...attempts(newer,1).slice(0,2),...attempts(older,10).slice(0,2)];
+  expect(planRegionalQuoteRotation(x).decisionGroups[0]?.stayDate).toBe(newer);
+  x.states=[...attempts(newer,1),...attempts(older,10),{
+   ...attempts(newer,25)[0]!,propertySlug:'new-property-8',lastUsableAt:attempts(newer,25)[0]!.lastAttemptAt,
+   usableBasisVersion:OBSERVED_LISTING_RELATIVE_V1,comparisonRequired:true,
+  }];
+  expect(planRegionalQuoteRotation(x).decisionGroups[0]?.stayDate).toBe(newer);
+ });
  it('retains broad reception and far coverage while reserving a full minProperties decision group',()=>{
   const p=planRegionalQuoteRotation(grouped()),group=p.selected.filter(t=>t.stay_date==='2027-01-10');
   expect(p.collectionDateUniverse).toBe(4);expect(p.coverageSelected).toBe(p.coverageReserved);expect(p.coverageSelected).toBe(6);
