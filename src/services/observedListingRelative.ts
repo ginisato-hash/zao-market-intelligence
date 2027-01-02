@@ -4,7 +4,7 @@ import {buildRowHash} from './localHistorySchemaDesign';
 import {normalizeStatus,deriveMealBasis,deriveRoomBasis,type PriceHistoryInputRow} from './priceHistorySignals';
 import {buildMarketPriceMovements} from './marketPriceMovementSignals';
 import {isOwnProperty,canonicalizeName} from './biWebDataExport';
-import {validatePrimaryPriceNumeric} from './pricePlausibilityGuard';
+import {hasUnavailableWarning,validatePrimaryPriceNumeric} from './pricePlausibilityGuard';
 import {digest,instant} from './marketRowPriceQuality';
 import {marketPropertyGroup,MARKET_PROPERTY_GROUP_VERSION} from './marketPropertyGroups';
 import {consumeListingReportBytes,LISTING_REPORT_COUNT} from './observedListingReportBudget';
@@ -70,6 +70,8 @@ export function classifyListingCanonicalRow(x:ListingCanonicalRow,asOf:number){c
  if(r.group_adults!=='2'||r.group_children!=='0'||r.no_rooms!=='1'||r.stay_nights!=='1'||r.currency!=='JPY'||calendarDay(r.checkout??'')-calendarDay(r.checkin??'')!==86400000)reasons.push('NOT_2_ADULT_1_ROOM_1_NIGHT_JPY');
  const at=instant(h.observed_at);if(!Number.isFinite(at)||at>asOf)reasons.push('OBSERVATION_TIME_INVALID');
  const amount=finitePrice(r.source_primary_price??'');
+ if(hasUnavailableWarning(r.warning_flags)&&(amount!==null||finitePrice(r.normalized_total_price??'')!==null||
+    normalizeStatus(h.availability_status_raw)==='available'))reasons.push('AMOUNT_ROLE_OR_DATA_QUALITY_UNVERIFIED');
  if(amount===null||!validatePrimaryPriceNumeric({source:h.source,propertyName:h.property_name,price:amount}).usable)reasons.push('PRIMARY_AMOUNT_UNVERIFIED');
  if(/per_person|per_head|charge_per_human|coupon_only|tax_only|price_ambiguous|data_quality_suspect|implausible|served_url_tuple_mismatch|request_tuple_mismatch|http_403|http_429|captcha_detected/iu.test([r.normalized_total_price_basis,r.source_tax_or_fee_classification,r.dp_exclusion_reason,r.warning_flags].join('|')))reasons.push('AMOUNT_ROLE_OR_DATA_QUALITY_UNVERIFIED');
  if(normalizeStatus(h.availability_status_raw)!=='available')reasons.push('LATEST_NOT_AVAILABLE_PRICE');

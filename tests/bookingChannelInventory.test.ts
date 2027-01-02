@@ -27,6 +27,20 @@ it.each(['最低2泊','2 泊以上必要','2泊から予約可','連泊限定','
  '空室あり','残り 1 室','あと２室','残りわずか','今すぐ予約','Only 3 rooms left'])('rejects mixed notices with %s',warning=>{
  expect(parsed(warning+notice)).toBeNull();expect(parsed(notice+warning)).toBeNull();
 });
+it.each(['3名様未満は宿泊不可','３ 人 未満 の ご予約 は できません','三名に満たない場合は宿泊できません',
+ '3名様未満はお断り','2名様以下は予約不可','2名以下のご利用はお断り',
+ '2名様では宿泊できません','2名様のご予約は承れません','2名様未満限定',
+ '3～4名でのご利用','三名から四名まで','2名以上は予約禁止',
+ '3名様未満のご宿泊をお受けできません','3名に満たない場合はご利用いただけません','３人未満不可',
+ '2名様のご利用は対象外','fewer than 3 guests are not allowed','3 guests minimum',
+ '1-1 guests only','2名様までのご予約は不可','3名に満たない方はご予約できません',
+ '3名様未満の場合は、ご宿泊いただけません','最大1名','定員一人','最少利用人数は三名','minimum of 3 guests',
+ '1〜4名のご予約はできません'])('does not infer scarcity from a party restriction (%s)',term=>{
+ expect(parsed(term+notice)).toBeNull();expect(parsed(notice+term)).toBeNull();
+});
+it.each(['3～4名様は予約不可','3～4名様なら割引','3～4名で10%オフ'])('keeps notices with unrelated terms (%s)',term=>{
+ expect(parsed(notice+term)).toEqual(parsed());
+});
 it('requires concordant date/party, no day rollover or inference',()=>{
  for(const date of ['日付を選択',label.replace('23','22'),label.replace('日(日)','日(火)')])expect(parsed(notice,date)).toBeNull();
  for(const who of ['','大人1名・子供1名・1部屋',party+' 2部屋'])expect(parsed(notice,label,who)).toBeNull();
@@ -70,7 +84,7 @@ function prepare(panel=['a','b','c']){
    stay_scope:'2_adults_1_room_1_night',availability_status:'sold_out_or_unavailable',primary_price_numeric:null,
    official_tax_fee_adder_numeric:null,computed_total_with_tax_fee:null,basis_confidence:'insufficient',dp_usage:'audit_only',
    classification:'excluded',screenshot_path:'',debug_path:'/test/auto-runner-market-refresh-rotating/20270102_120006/booking/'+slug+'_'+date,
-   channel_zero_verified:true,selected_public_price_verified:false,warning_flags:[],collected_at_jst:observedAt,source_phase:'AUTO-RUNNER08X'};
+   channel_zero_verified:true,selected_public_price_verified:false,warning_flags:['sold_out_or_unavailable_detected'],collected_at_jst:observedAt,source_phase:'AUTO-RUNNER08X'};
   const h=buildProposedHistoryRow({row:preview,sourceCsvPath:'test.csv',sourceReportPath:'test.json'});
   const raw=parseCsvTable(renderHistoryCsv([h])).rows[0]!;
   expect(raw).toMatchObject({sold_out_status:'channel_unavailable',source_primary_price:'',normalized_total_price:'',is_price_excluded_from_dp:'true'});

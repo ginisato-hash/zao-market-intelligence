@@ -7,7 +7,7 @@ import {BOOKING_ADOPTION_V2,BOOKING_ADOPTION_V2_DIGEST,bookingOpaqueRateId,booki
 import type { Page } from 'playwright';
 import { BookingUiBlockGuard } from './bookingUiBlockGuard';
 import type {StopLoadedFetches} from './bookingInitialLoadBarrier';
-import {readBookingChannelZero,type ChannelZero} from './bookingChannelInventory';
+import {excludesBookingPair,readBookingChannelZero,type ChannelZero} from './bookingChannelInventory';
 import type { BlockReason } from './crawlThrottlePolicy';
 import { createHash } from 'node:crypto';
 import { scrubExcerpt,canonicalJson,K27_T04_REFERENCE } from './marketEvidenceSidecar';
@@ -51,9 +51,10 @@ function partyPolicyText(policy:string){
 }
 // A limitation can occur only in the policy dialog, after the visible price.
 function restrictedParty(value:string){
+ if(excludesBookingPair(value))return true;
  // Keep the last digit of a price separate from the following party count.
  const text=value.normalize('NFKC').replace(/[\u200b-\u200f\u2060\ufeff]/gu,'')
-   .replace(/(?<=\d)\s+(?=\d)/gu,'。').replace(/\s/gu,'');
+   .replace(/(?<=[\d一二三四五六七八九十])\s+(?=[\d一二三四五六七八九十])/gu,'。').replace(/\s/gu,'');
  const min=/(?:最低|最少|少なくとも)(?:宿泊人数|利用人数)?(?:は|:)?(?:[3-9]|\d{2,})(?:名|人)|(?<!\d)(?:[3-9]|\d{2,})(?:名|人)様?(?:以上|から)(?!で(?:割引|お得))/u;
  const single=/(?<!\d)1(?:名|人)様?(?:まで|以下|迄)|(?<!\d)2(?:名|人)様?(?:での|の|で)?(?:ご?(?:利用|宿泊|予約))?(?:は|が)?(?:不可|禁止|できません|お断り|受付不可)/u;
  const english=/(?:minimum(?:occupancy|guests?)|atleast)(?:of|:)?(?:[3-9]|\d{2,})(?:guests?|people|adults?)|(?:1|one)(?:guest|person|adult)only/iu;

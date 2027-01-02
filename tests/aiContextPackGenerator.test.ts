@@ -1,4 +1,8 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import Database from "better-sqlite3";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -84,6 +88,38 @@ describe("aggregation helpers", () => {
 // ---------------------------------------------------------------------------
 
 describe("buildMarketSnapshot", () => {
+  it("keeps historical mixed displays out of AI medians and unavailable counts on the real read path", () => {
+    const cwd = mkdtempSync(resolve(tmpdir(), "ai-mixed-"));
+    try {
+      mkdirSync(resolve(cwd, ".data"));
+      const path = resolve(cwd, ".data/zao-market-intelligence.sqlite");
+      const db = new Database(path);
+      try {
+        const good = { ...row({source:"booking", normalized_total_jpy:35000}), raw_json:"{}" };
+        const fields = Object.keys(good);
+        db.exec("CREATE TABLE market_signal_sync_runs (id INTEGER); INSERT INTO market_signal_sync_runs VALUES (1)");
+        db.exec("CREATE TABLE market_signal_history (" + fields.join(",") + ")");
+        const insert = db.prepare("INSERT INTO market_signal_history VALUES (" + fields.map(k => "@" + k).join(",") + ")");
+        insert.run(good);
+        const mixed = { ...good, row_id:"mixed", normalized_total_jpy:38000, sold_out_flag:1,
+          raw_json:JSON.stringify({warning_flags:"sold_out_or_unavailable_detected;price_seen"}) };
+        insert.run(mixed);
+        insert.run({ ...mixed, row_id:"unknown", availability_status:"sold_out_or_unavailable", normalized_total_jpy:null, dp_usage:"excluded" });
+        insert.run({ ...mixed, row_id:"broken", raw_json:"{" });
+      } finally {
+        db.close();
+      }
+      const original = readFileSync(path);
+      const loader = pathToFileURL(resolve(__dirname, "../node_modules/tsx/dist/loader.mjs")).href;
+      execFileSync(process.execPath, ["--import",loader,resolve(__dirname, "../src/scripts/buildAiContextPacks.ts")], { cwd });
+      const result = JSON.parse(readFileSync(resolve(cwd, CONTEXT_PACK_FILES.marketSnapshot), "utf8"));
+      expect(result).toMatchObject({market_signal_history_row_count:4, sold_out_row_count:0, available_row_count:1,
+        excluded_row_count:3, top_price_pressure_dates:[{median_total_jpy:35000, price_row_count:1}]});
+      expect(readFileSync(path).equals(original)).toBe(true);
+    } finally {
+      rmSync(cwd, { recursive:true, force:true });
+    }
+  });
   it("reports source=db_mirror and row/sync counts", () => {
     const snap = buildMarketSnapshot(ROWS, CTX);
     expect(snap.source).toBe("db_mirror");

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { canonicalizeName, deriveBiMealBasis, deriveBiRoomBasis, isOwnProperty, type BiHistoryRow } from './biWebDataExport';
 import { parseCsvLine, splitCsvRecords } from './historyCsvRecords';
 import { normalizeStatus } from './priceHistorySignals';
+import { hasUnavailableWarning } from './pricePlausibilityGuard';
 
 export const MARKET_PRICE_OBSERVATIONS_FILE = 'market_price_observations.json';
 export const MARKET_PRICE_OBSERVATIONS_SCHEMA = 'ZMI_MARKET_PRICE_OBSERVATIONS_V1';
@@ -101,7 +102,8 @@ export function buildMarketPriceObservations(shards: Iterable<ObservationShard>)
       if (row('currency') !== 'JPY') { omit('UNVERIFIED_JPY'); continue; }
       const status = normalizeStatus(row('availability_status'));
       if (status === 'sold_out' || status === 'not_listed' || status === 'unavailable') { omit('NO_AVAILABLE_PRICE'); continue; }
-      if (/captcha|http_403|http_429|implausible|data_quality_suspect|price_ambiguous|request_tuple_mismatch|served_url_tuple_mismatch|tax_only|coupon_only/iu
+      if (hasUnavailableWarning(row('warning_flags')) ||
+        /captcha|http_403|http_429|implausible|data_quality_suspect|price_ambiguous|request_tuple_mismatch|served_url_tuple_mismatch|tax_only|coupon_only/iu
         .test([row('warning_flags'), row('dp_exclusion_reason'), row('source_tax_or_fee_classification')].join('|'))) {
         omit('UNVERIFIED_PRICE'); continue;
       }

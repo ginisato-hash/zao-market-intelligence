@@ -2,7 +2,7 @@
 import { unifyByPropertyCheckin, type BiHistoryRow } from "./biWebDataExport";
 import { collectionDay, isCivilDate } from "./collectionStayDate";
 import { deriveMealBasis, deriveRoomBasis, type PriceHistoryInputRow as Row } from "./priceHistorySignals";
-import { validatePrimaryPriceNumeric } from "./pricePlausibilityGuard";
+import { hasUnavailableWarning, validatePrimaryPriceNumeric } from "./pricePlausibilityGuard";
 
 const DAY = 86_400_000;
 const MAX_AGE = 2 * DAY;
@@ -38,7 +38,7 @@ function classify(row: Row, asOf: number) {
       row.normalized_total_price === null && room === "confirmed_two_person_standard_room" &&
       row.basis_confidence === "A") return "confirmed_sold_out";
   if (!["available", "available_price_basis"].includes(row.availability_status_raw) ||
-      e.soldOut !== "not_sold_out") return "availability_unverified";
+      e.soldOut !== "not_sold_out" || hasUnavailableWarning(row.warning_flags)) return "availability_unverified";
   const price = row.normalized_total_price;
   if (price === null || !Number.isSafeInteger(price) || price <= 0 ||
       validatePrimaryPriceNumeric({ source: row.source, propertyName: row.property_name, price }).data_quality_suspect) return "invalid_price";

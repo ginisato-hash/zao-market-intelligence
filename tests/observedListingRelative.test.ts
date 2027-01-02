@@ -16,12 +16,24 @@ it('reports missing previous/cohort/base boundaries without reducing observed-pr
  const x=input([row('only','2026-11-01T03:00:00Z',10000),row('cohort','2026-10-30T03:00:00Z',10000),row('cohort','2026-11-01T03:00:00Z',11000,{source_tax_or_fee_classification:'other'}),row('member','2026-11-01T03:00:00Z',10000,{source_classification:'booking_member_conditional'})]);
  const d=analyzeObservedListingRelative(x).days[0]!;expect(d.observedProperties).toBe(3);expect(d.commonProperties).toBe(0);expect(Object.fromEntries(d.pairDiagnostics.map(p=>[p.propertyId,p.firstExclusion]))).toEqual({only:'NO_PREVIOUS_OBSERVATION',cohort:'PREVIOUS_COHORT_MISMATCH',member:'BASE_STRATUM_EXCLUDED'});
 });
+it('rejects a conflicting price on either side without reviving prior observations',()=>{
+ for(const index of [0,1]){
+  const rows=paired();
+  rows[index]!.raw.warning_flags='sold_out_or_unavailable_detected;room_basis_confirmed_two_person_standard';
+  const day=analyzeObservedListingRelative(input(rows)).days[0]!;
+  expect(day.commonProperties).toBe(2);
+  expect(day.pairDiagnostics.find(p=>p.propertyId==='p0')).toMatchObject({currentUsable:index===0,pairAdopted:false});
+ }
+});
 it('feeds original observedAt and listing basis only from a bound normal terminal',()=>{
  const r=row('p0','2026-11-01T03:00:00Z',10000),run='auto_runner_market_refresh_rotating_20261101_120000';
  expect(listingPlannerStates(analyzeObservedListingRelative(input([r])))[0]?.lastUsableAt).toBeNull();
  r.raw.debug_artifact_path='/synthetic/auto-runner-market-refresh-rotating/20261101_120000/booking/p0_'+date;
  const rawJson=JSON.stringify({run_id:run,dry_run:false,decision:'rotating_market_refresh_success',generated_at_jst:r.raw.collected_at_jst,rate_cell_evidence:{captures:[{propertySlug:'p0',stayDate:date,attemptedNetwork:true,completedAt:'2026-11-01T03:06:00Z',pageFinalBlockStateVerified:true,informationFailureCode:null}]}}),reports=[{runId:run,rawSha256:createHash('sha256').update(rawJson).digest('hex'),rawJson}];
  expect(listingPlannerStates(analyzeObservedListingRelative(input([r],[],reports)))[0]).toMatchObject({lastUsableAt:r.raw.collected_at_jst,usableBasisVersion:'OBSERVED_LISTING_RELATIVE_V1',comparisonRequired:true});
+ const conflict={...r,raw:{...r.raw,warning_flags:'sold_out_or_unavailable_detected'}};
+ expect(listingPlannerStates(analyzeObservedListingRelative(input([paired()[0]!,conflict],[],reports)))[0])
+  .toMatchObject({lastUsableAt:null,usableBasisVersion:null,comparisonRequired:false});
  const failed=analyzeObservedListingRelative(input([r],[{propertyId:'p0',stayDate:date,attemptedAt:'2026-11-01T03:10:00Z',completedObservationRowId:null}],reports));expect(listingPlannerStates(failed)[0]).toMatchObject({lastUsableAt:null,usableBasisVersion:null,comparisonRequired:false});
  const tampered=input([r],[],reports);r.raw.source_primary_price='20000';expect(()=>analyzeObservedListingRelative(tampered)).toThrow('LISTING_INDEPENDENT_PROJECTION_BINDING');
 });

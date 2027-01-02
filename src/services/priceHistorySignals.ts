@@ -10,6 +10,7 @@
 
 import { deriveBiMealBasis, deriveBiRoomBasis, canonicalizeName, type BiHistoryRow } from "./biWebDataExport";
 import { splitCsvRecords } from "./historyCsvRecords";
+import { hasUnavailableWarning } from "./pricePlausibilityGuard";
 
 export type NormalizedStatus = "available" | "sold_out" | "not_listed" | "unavailable" | "unknown";
 
@@ -693,6 +694,12 @@ export function parseHistoryForPriceHistory(files: readonly { filename: string; 
       const price = rawPrice === "" || /^(null|n\/a|-)$/iu.test(rawPrice) ? null : Number(rawPrice);
       const adults = gai >= 0 ? (c[gai] ?? "") : "";
       const rooms = nri >= 0 ? (c[nri] ?? "") : "";
+      const availability = ai >= 0 ? (c[ai] ?? "") : "";
+      const warnings = wfi >= 0 ? (c[wfi] ?? "") : "";
+      // Keep the latest observation and its original identity in the timeline.
+      // Neither a sale nor a sellout can be inferred from a mixed display.
+      const mixed = hasUnavailableWarning(warnings) && (price !== null ||
+        get(c, "source_primary_price") !== "" || normalizeStatus(availability) === "available");
       rows.push({
         property_id: (pidi >= 0 ? c[pidi] : "") || (sci >= 0 ? c[sci] : "") || "",
         property_name: canonicalizeName(ni >= 0 ? (c[ni] ?? "") : ""),
@@ -700,20 +707,20 @@ export function parseHistoryForPriceHistory(files: readonly { filename: string; 
         checkin_date: ci >= 0 ? (c[ci] ?? "") : "",
         observed_at: oi >= 0 ? (c[oi] ?? "") : "",
         occupancy_basis: `${adults || "?"}_adults_${rooms || "?"}_rooms`,
-        availability_status_raw: ai >= 0 ? (c[ai] ?? "") : "",
-        normalized_total_price: price !== null && Number.isFinite(price) ? price : null,
+        availability_status_raw: mixed ? "unknown" : availability,
+        normalized_total_price: !mixed && price !== null && Number.isFinite(price) ? price : null,
         basis_confidence: bci >= 0 ? (c[bci] ?? "") : "",
-        warning_flags: wfi >= 0 ? (c[wfi] ?? "") : "",
+        warning_flags: warnings,
         source_classification: scli >= 0 ? (c[scli] ?? "") : "",
-        dp_exclusion_reason: deri >= 0 ? (c[deri] ?? "") : "",
-        is_price_excluded_from_dp: exi >= 0 ? (c[exi] ?? "").toLowerCase() === "true" : false,
-        is_price_usable_for_dp_directional: ddi >= 0 ? (c[ddi] ?? "").toLowerCase() === "true" : false,
+        dp_exclusion_reason: mixed ? "conflicting_price_availability" : deri >= 0 ? (c[deri] ?? "") : "",
+        is_price_excluded_from_dp: mixed || (exi >= 0 && (c[exi] ?? "").toLowerCase() === "true"),
+        is_price_usable_for_dp_directional: !mixed && ddi >= 0 && (c[ddi] ?? "").toLowerCase() === "true",
         basis_note: bni >= 0 ? (c[bni] ?? "") : "",
         room_type_key: get(c, "room_type_key"),
         evidence: {
           rowHash: get(c, "row_hash"),
-          direct: get(c, "is_price_usable_for_dp_direct") === "true",
-          excludedFalse: get(c, "is_price_excluded_from_dp") === "false",
+          direct: !mixed && get(c, "is_price_usable_for_dp_direct") === "true",
+          excludedFalse: !mixed && get(c, "is_price_excluded_from_dp") === "false",
           priceGrade: get(c, "normalized_total_price_confidence"),
           priceBasis: get(c, "normalized_total_price_basis"),
           taxBasis: get(c, "source_tax_or_fee_classification"),
@@ -723,7 +730,7 @@ export function parseHistoryForPriceHistory(files: readonly { filename: string; 
           nights: get(c, "stay_nights"),
           scope: get(c, "stay_scope"),
           checkout: get(c, "checkout"),
-          soldOut: get(c, "sold_out_status")
+          soldOut: mixed ? "unknown" : get(c, "sold_out_status")
         }
       });
     }

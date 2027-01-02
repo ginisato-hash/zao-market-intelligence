@@ -259,6 +259,13 @@ describe("ROOM-LIVE - room-basis markers in the history row", () => {
     return buildProposedHistoryRow({ row: previewRow(over), sourceReportPath: "r.md", sourceCsvPath: "r.csv" });
   }
 
+  it("rejects legacy positive previews carrying an unavailability warning before hashing", () => {
+    const over = { warning_flags: ["sold_out_or_unavailable_detected"], selected_public_price_verified: true };
+    expect(isDirectionalAppendable(previewRow(over))).toBe(false);
+    expect(build(over)).toMatchObject({ isPriceUsableForDpDirectional: false, isPriceExcludedFromDp: true,
+      soldOutStatus: "unknown", sourcePrimaryPrice: 30155 });
+  });
+
   it("legacy preview row (no room context) keeps directional behavior unchanged", () => {
     const h = build({});
     expect(h.sourceClassification).toBe("booking_directional_visible_price_only");
