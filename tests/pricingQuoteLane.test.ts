@@ -1,6 +1,6 @@
 import { expect,it } from 'vitest';
 import { createHash } from 'node:crypto';
-import { existsSync,mkdtempSync,writeFileSync,mkdirSync } from 'node:fs';
+import { existsSync,mkdtempSync,writeFileSync,mkdirSync,readFileSync,renameSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -46,6 +46,18 @@ it('persists a pre-request reservation so a failed/crashed request still has coo
  const text=JSON.stringify(readQuoteReservations(at,f.root));expect(text).not.toMatch(/price|guest|bookingId|token|url/i);
 });
 
+it('assigns the urgent slot to the next eligible target after a previous attempt without reclaiming it',()=>{
+ const f=setup(),first=resolvePricingQuoteLane(f.env,f.input);
+ const urgent=first.targets.filter(t=>t.property_slug!=='xi-raku').slice(0,2).map(t=>({...t,reason_codes:['near_term_dense']}));
+ expect(urgent).toHaveLength(2);
+ expect(first.reserve!(urgent[0]!,at)).toBe(true);
+ const next=resolvePricingQuoteLane(f.env,{...f.input,legacyTargets:urgent});
+ expect(next.status).toBe('READY');
+ const preserved=next.targets.filter(t=>t.reason_codes.includes('PRESERVED_MONITORING_ALLOCATION'));
+ expect(preserved.map(t=>t.property_slug+'|'+t.stay_date)).toEqual([urgent[1]!.property_slug+'|'+urgent[1]!.stay_date]);
+ expect(next.targets.some(t=>t.property_slug===urgent[0]!.property_slug&&t.stay_date===urgent[0]!.stay_date)).toBe(false);
+ expect(readQuoteReservations(at,f.root)).toHaveLength(1);
+});
 it('two plans resolved before either request cannot reserve the same pair within 24h',()=>{
  const f=setup(),first=resolvePricingQuoteLane(f.env,f.input),second=resolvePricingQuoteLane(f.env,f.input),target=first.targets[0]!;
  expect(first.reserve!(target,at)).toBe(true);expect(second.reserve!(target,at)).toBe(false);
@@ -73,14 +85,40 @@ it('an existing unresolved lock is preserved and causes no network reservation',
  expect(plan.reserve!(target,at)).toBe(false);expect(existsSync(lock)).toBe(true);expect(readQuoteReservations(at,f.root)).toEqual([]);
 });
 it('invalid exact-source input or corrupt request state holds only this collection lane with zero targets',()=>{
- const f=setup();expect(resolvePricingQuoteLane({...f.env,ZMI_RMS_QUOTE_SOURCE_RELEASE:'f'.repeat(40)},f.input).targets).toEqual([]);
+ const f=setup(),wrong=resolvePricingQuoteLane({...f.env,ZMI_RMS_QUOTE_SOURCE_RELEASE:'f'.repeat(40)},f.input);expect(wrong.targets).toEqual([]);
+ expect(wrong.diagnostics).toMatchObject({stage:'REQUEST_VALIDATION',reason:'RMS_QUOTE_SCHEMA_OR_SOURCE',priceAuthority:false});
  const p=resolvePricingQuoteLane(f.env,f.input);p.reserve!(p.targets[0]!,at);
  writeFileSync(join(f.root,'2026-10-25.jsonl'),'PARTIAL_UNVERIFIED\n');
  const held=resolvePricingQuoteLane(f.env,f.input);expect(held.status).toBe('HELD_UNVERIFIED_INPUT_OR_ATTEMPT_STATE');expect(held.targets).toEqual([]);
+ expect(held.diagnostics).toMatchObject({stage:'ATTEMPT_READ',reason:'QUOTE_ATTEMPT_STATE_UNVERIFIED'});
+});
+it('distinguishes an expired request from missing attempt history without exporting paths or raw errors',()=>{
+ const f=setup(),held=resolvePricingQuoteLane(f.env,{...f.input,now:'2026-10-26T12:00:00Z'});
+ expect(held.status).toBe('HELD_UNVERIFIED_INPUT_OR_ATTEMPT_STATE');expect(held.targets).toEqual([]);
+ expect(held.diagnostics).toMatchObject({stage:'REQUEST_VALIDATION',reason:'RMS_QUOTE_EXPIRED_OR_TIME_INVALID'});
+ expect(JSON.stringify(held.diagnostics)).not.toContain(f.dir);expect(existsSync(f.root)).toBe(false);
 });
 it('does not reserve an unselected or expired request and distinguishes selection counts from legacy diagnostics',()=>{
  const f=setup(),p=resolvePricingQuoteLane(f.env,f.input);
  expect(()=>p.reserve!({...p.targets[0]!,stay_date:'2030-01-01'},at)).toThrow('NOT_SELECTED');
  expect(()=>p.reserve!(p.targets[0]!,'2026-10-26T12:00:00Z')).toThrow('EXPIRED');
  const m=quoteSelectionMetrics(p.targets);expect(m.planned_requests).toBe(p.targets.length);expect(m.winter_lane_selected).toBe(0);
+});
+
+
+it('uses the fresh request sample for planning and refuses attempt reservation after the pointer changes', () => {
+ const f = setup(), raw = JSON.parse(readFileSync(f.path, 'utf8'));
+ const {requestSha256, ...body} = raw;
+ const createdAt = '2026-10-25T00:00:00.882Z', validatedAt = '2026-10-25T00:00:00.923Z';
+ const updated = {...body, createdAt, source: {...body.source, observedAt: createdAt}};
+ const bytes = JSON.stringify({...updated, requestSha256: createHash('sha256').update(canonicalJson(updated)).digest('hex')});
+ writeFileSync(f.path, bytes);
+ expect(resolvePricingQuoteLane(f.env, f.input).status).toBe('HELD_UNVERIFIED_INPUT_OR_ATTEMPT_STATE');
+ const selection = resolvePricingQuoteLane(f.env, {...f.input, now: () => new Date(validatedAt)});
+ expect(selection.status).toBe('READY');
+ expect(selection.diagnostics).toMatchObject({requestValidation: {validatedAt}});
+ const next = join(f.dir, 'next.json');
+ writeFileSync(next, bytes); renameSync(next, f.path);
+ expect(selection.reserve!(selection.targets[0]!, validatedAt)).toBe(false);
+ expect(existsSync(f.root)).toBe(false);
 });

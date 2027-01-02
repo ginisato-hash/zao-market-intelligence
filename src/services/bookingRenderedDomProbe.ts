@@ -390,8 +390,12 @@ export function classifyBookingRenderedDom(signals: BookingRenderedDomSignals): 
   // have plenty of raw yen amounts (a "similar properties" carousel of OTHER
   // hotels, tax line items, promo badges) with zero of them usable as this
   // property's own room price.
-  if (signals.soldOutOrUnavailableDetected && signals.primaryPriceCandidate === null) {
-    return "booking_rendered_sold_out_or_unavailable";
+  if (signals.soldOutOrUnavailableDetected) {
+    // Preserve the selected amount in the probe. A conflicting page cannot
+    // establish either an available rate or the absence of offers.
+    return signals.primaryPriceCandidate === null
+      ? "booking_rendered_sold_out_or_unavailable"
+      : "booking_rendered_content_visible_no_safe_price";
   }
   // KIRAKU-BOOKING-FIX01 (2026-07-13): nightCountDetected (a literal "1泊" text
   // match) is NOT required here — live verification against 喜らく/ホテル喜らく's
