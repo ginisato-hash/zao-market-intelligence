@@ -23,6 +23,7 @@ import { readComparisonBaseline } from '../services/bookingComparisonBaseline';
 import {observeBookingCurrentDocument} from '../services/bookingCurrentDocument';
 import {bookingPrimaryLiveGates,enabledCollectionTargets,optionalSecondaryCollection} from '../services/bookingPrimaryCollection';
 import {beginNormalCurvePublication,normalCurveAttempt,finishNormalCurvePublication,closeNormalCurvePublication} from '../services/twoPersonCurvePublicationLane';
+import {serializeCollectorJson} from '../services/observedListingReportBudget';
 import {recordNormalObservedListingDiagnostic} from '../services/observedListingPublicationLane';
 import {readCaptureTwoPersonPanel,recordTwoPersonMarketAdmission} from '../services/twoPersonMarketAdmissionLane';
 import {rotatingCollectorClock} from '../services/rotatingCollectorClock';
@@ -108,7 +109,7 @@ const DEMAND_CONFIG: RotatingDemandConfig = {
   ]
 };
 
-function writeJson(path: string, value: unknown): void { writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, "utf8"); }
+function writeJson(path: string, value: unknown): void { writeFileSync(path, serializeCollectorJson(value), "utf8"); }
 
 // Most-recent collected_at per (source|slug|checkin) for 24h cooldown.
 function readLastCollectedAt(): Map<string, string> {
@@ -195,7 +196,7 @@ async function collectBookingLive(targets: readonly RotatingTarget[], debugPath:
       const page = await context.newPage();
       page.setDefaultTimeout(35_000);
       // Retain asynchronous response detection through screenshot and normal page close.
-      const initialLoad=rateCellSink!==undefined?observeBookingInitialLoad(page):null;
+      const initialLoad=rateCellSink!==undefined?observeBookingInitialLoad(page,context):null;
       const pageGuard=rateCellSink!==undefined?new BookingUiBlockGuard(page,initialLoad!,true):null;
       let rateCellRecord:Record<string,unknown>|null=null;
       let fixedCapture:Awaited<ReturnType<typeof captureBookingRateCells>>|null=null;
@@ -205,7 +206,7 @@ async function collectBookingLive(targets: readonly RotatingTarget[], debugPath:
       let comparisonBaselineSamples: number | null = null;
       let firstComparisonText: { pageTitle: string; bodyText: string } | null = null;
       let loaded = false; let httpStatus = 0; let finalUrl = probeUrl; let pageTitle = ""; let bodyText = ""; let error = "";
-      const documentObserver=rateCellSink!==undefined?await observeBookingCurrentDocument(page):null;
+      const documentObserver=rateCellSink!==undefined?await observeBookingCurrentDocument(page,initialLoad?.observationPhase):null;
       let documentProof:Awaited<ReturnType<NonNullable<typeof documentObserver>['bind']>>=null;
       let documentProofState:'NOT_MEASURED'|'BOUND_200'|'UNVERIFIED'|'CHANGED'='NOT_MEASURED';
       // Closed diagnostics only: do not retain request URLs, page text or errors.
@@ -279,7 +280,7 @@ async function collectBookingLive(targets: readonly RotatingTarget[], debugPath:
           // information-arm boundary. The observer stays through route install.
           try{
             phase='CAPTURE';captureCalled=true;
-            const capture=await captureBookingRateCells(page,{propertySlug:t.property_slug,checkin:t.checkin,checkout,observedAt:new Date().toISOString(),adoptionPolicy:'BOOKING_2P_ADOPTION_V2'},3,pageGuard!,fixedProducts?.length?fixedProducts:undefined,{assertUnchanged:fence});
+            const capture=await captureBookingRateCells(page,{propertySlug:t.property_slug,checkin:t.checkin,checkout,observedAt:new Date().toISOString(),adoptionPolicy:'BOOKING_2P_ADOPTION_V2'},3,pageGuard!,fixedProducts?.length?fixedProducts:undefined,{assertUnchanged:fence,stopLoadedFetches:documentProof.stopLoadedFetches});
             await fence();
             fixedCapture=capture;
             uiBlock=capture.blockReason;uiStateUnverified=!capture.blockStateVerified;
@@ -327,7 +328,15 @@ async function collectBookingLive(targets: readonly RotatingTarget[], debugPath:
         bodyText = firstComparisonText.bodyText;
       }
       let signals = analyzeBookingRenderedDomSignals({ target, checkin: t.checkin, checkout, loaded, httpStatus, finalUrl, pageTitle, bodyText, error });
+      // A fixed-plan miss can remove a real offer. Only the unfiltered property
+      // view may establish that this channel has no observed availability.
+      const unfilteredNoOffer=signals.soldOutOrUnavailableDetected&&signals.primaryPriceCandidate===null;
       if(fixedProducts?.length===1){const selected=selectFixedTwoPersonSignals(signals,fixedCapture,fixedProducts[0]!,uiBlock,!uiStateUnverified);signals=selected.signals;if(rateCellRecord)rateCellRecord['fixedProductSelection']=selected.status;}
+      if(rateCellRecord&&fixedCapture&&fixedCapture.cells.length&&!fixedProducts?.length&&documentProofState==='BOUND_200'&&
+          pageGuard?.initialLoadHandoffVerified===true&&!pageGuard.hardStop&&pageGuard.informationDiagnostics.termination.verified===true){
+        const choice=selectFixedTwoPersonSignals(signals,fixedCapture,null,uiBlock,!uiStateUnverified,200);
+        signals=choice.signals;rateCellRecord['listingSelection']=choice.status;
+      }
       if(rateCellSink){
         const record=rateCellRecord??{propertySlug:t.property_slug,stayDate:t.checkin,status:'NO_SELECTED_CAPTURE',marketPriceEligible:false};
         Object.assign(record,{attemptedNetwork:true,completedAt:new Date().toISOString(),pageFinalBlockReason:uiBlock,pageFinalBlockStateVerified:!uiStateUnverified});
@@ -341,10 +350,18 @@ async function collectBookingLive(targets: readonly RotatingTarget[], debugPath:
       }
       const domRow: BookingRenderedDomRow = buildBookingRenderedDomRow({ target, checkin: t.checkin, checkout, probeUrl, signals, debugArtifactPath: artifactDir });
       const previewRow=toPreviewRow(domRow, { screenshotPath, debugPath: artifactDir, collectedAtJst });
+      if(rateCellSink)previewRow.selected_public_price_verified=false;
       rows.push(previewRow);
       if(rateCellRecord){
-        rateCellRecord['previewRowPolicyDiagnostics']=buildBookingPreviewRowPolicyDiagnostics(previewRow);
+        const admitted=!!fixedCapture&&documentProofState==='BOUND_200'&&!uiBlock&&!uiStateUnverified&&
+          pageGuard?.initialLoadHandoffVerified===true&&pageGuard.informationFailureCode===null&&
+          !pageGuard.hardStop&&pageGuard.informationDiagnostics.termination.verified===true;
+        if(admitted&&unfilteredNoOffer&&fixedCapture?.channelZero&&previewRow.primary_price_numeric===null&&previewRow.availability_status==='sold_out_or_unavailable'){
+          rateCellRecord['unfilteredNoOffer']=true;rateCellRecord['channelZero']=true;previewRow.channel_zero_verified=true;
+        }
         if(fixedCapture)rateCellRecord['directionalRow']=directionalBookingReceipt(fixedCapture,previewRow.primary_price_numeric,previewRow.primary_room_name,previewRow.primary_room_card_text);
+        previewRow.selected_public_price_verified=admitted&&!!rateCellRecord['directionalRow'];
+        rateCellRecord['previewRowPolicyDiagnostics']=buildBookingPreviewRowPolicyDiagnostics(previewRow);
       }
       writeFileSync(join(artifactDir, "probe_url_sanitized.txt"), sanitizeBookingUrl(probeUrl), "utf8");
       // Evidence sidecar (ZMI_EVIDENCE_SIDECAR_ENABLED=1 only): keep what this extractor already parsed -- no new request.

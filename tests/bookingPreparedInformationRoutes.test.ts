@@ -14,6 +14,12 @@ async function owned(){
   const path=req.url??'';let body='owned',type='text/html';
   if(path==='/main'){hits.document++;body=`<html><body>owned<iframe src="http://frame.prepared.test:${port}/frame"></iframe><script>window.w=new Worker('/worker');window.ready=new Promise(r=>w.onmessage=r);window.baseline=fetch('/baseline',{method:'POST'}).then(r=>r.text());</script></body></html>`;}
   else if(path==='/delayed'){hits.document++;body=`<body>owned<script>for(let i=0;i<3;i++)void fetch('/slow',{method:'POST'});document.title='started'</script></body>`;}
+  else if(path==='/pending'){hits.document++;body=`<body>owned<script>for(let i=0;i<3;i++)void fetch('/pending-'+i,{method:'POST'}).then(r=>r.text()).catch(()=>{});</script></body>`;}
+  else if(/^\/pending-[012]$/.test(path)){
+   hits.baseline++;
+   if(path==='/pending-0'){res.writeHead(200,{'Content-Type':'text/plain'});res.write('incomplete');}
+   return;
+  }
   else if(path==='/slow'){hits.baseline++;setTimeout(()=>{res.writeHead(200);res.end('done');},6200);return;}
   else if(path==='/worker'){type='text/javascript';body=`postMessage('ready');onmessage=()=>fetch('/information-worker',{method:'POST'}).catch(()=>{});`;}
   else if(path==='/baseline'){hits.baseline++;setTimeout(()=>{res.writeHead(200,{'Content-Type':'text/plain'});res.end('settled');},40);return;}
@@ -29,6 +35,24 @@ async function owned(){
  return {hits,context,page,guard,browser,server,initial,url:`http://root.prepared.test:${port}/main`,async close(){initial.dispose();if(!ownedBookingBrowserStatus(browser).terminationStarted)await terminateOwnedBookingBrowser(browser).catch(()=>{});await new Promise<void>(r=>receiver.close(()=>r()));}};
 }
 
+it('does not use response headers or the end of the passive budget to clear three pending requests',async()=>{
+ const f=await owned();try{
+  await f.guard.prepareInformationRoutesBeforeNavigation();
+  f.initial.beginNavigation(3000);
+  const header=f.page.waitForResponse(r=>r.url().endsWith('/pending-0'),{timeout:3000});
+  await f.page.goto(new URL('/pending',f.url).href,{waitUntil:'load',timeout:3000});
+  await header;
+  await vi.waitFor(()=>expect(f.hits.baseline).toBe(3),{timeout:2000});
+  await expect(f.guard.armReadOnlyInformation()).rejects.toThrow('INITIAL_LOAD_NOT_QUIESCENT_NO_INFORMATION');
+  expect(f.guard.initialLoadReadiness).toMatchObject({
+   pendingRequests:3,status:'TIMED_OUT_NO_INFORMATION',pendingByPhaseAndType:{'POST.fetch.baseline':3},
+   initialDiagnostics:{withResponseHeaders:1,drain:{pendingAtStart:3,pendingAtEnd:3},
+    cohorts:{fromDrainStart:3,originalWithHeadersAtStart:1,originalWithHeadersLater:0,originalWithoutHeaders:2}}
+  });
+  expect(f.guard.initialLoadHandoffVerified).not.toBe(true);
+  expect(f.hits).toEqual({baseline:3,document:1,information:0});
+ }finally{await f.close();}
+},20000);
 it('a second page during the passive wait stops the owned capture before handoff',async()=>{
  const f=await owned();try{
   await f.guard.prepareInformationRoutesBeforeNavigation();

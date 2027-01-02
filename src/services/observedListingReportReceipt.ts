@@ -12,11 +12,16 @@ function capture(c:any){
  if(!object(c))return c;
  const p=pick(c,['propertySlug','stayDate','attemptedNetwork','completedAt','pageFinalBlockStateVerified','informationFailureCode','pageFinalBlockReason','blockReason']);
  // Retain the acquisition facts separately from the browser shutdown receipt.
- Object.assign(p,pick(c,['httpStatus','status','blockStateVerified','initialLoadHandoffVerified','cells','captureSha256','rawSha256']));
+ Object.assign(p,pick(c,['httpStatus','status','blockStateVerified','initialLoadHandoffVerified','unfilteredNoOffer','cells','captureSha256','rawSha256']));
  if(object(c.directionalRow))p.directionalRow=pick(c.directionalRow,['schema','captureSha256','propertySlug','checkin','checkout','primaryAmountJpy','rowSha256','directPriceEligible','previewRoom','cardRoom']);
  if(Array.isArray(c.problems))p.problems=c.problems.length===0?[]:['INCOMPLETE'];
  if(object(c.currentDocumentHttpProof))p.currentDocumentHttpProof=pick(c.currentDocumentHttpProof,['schema','status','responseStatus']);
- if(object(c.initialLoadReadiness))p.initialLoadReadiness=pick(c.initialLoadReadiness,['status','pendingRequests']);
+ if(c.channelZero===true)p.channelZero=true;
+ if(object(c.initialLoadReadiness)){
+  p.initialLoadReadiness=pick(c.initialLoadReadiness,['status','pendingRequests']);
+  const tail=c.initialLoadReadiness.loadedFetchTerminals;
+  if(tail!==undefined)p.initialLoadReadiness.loadedFetchTerminals=object(tail)?pick(tail,['schema','pw','cdp','verified']):null;
+ }
  if(object(c.previewRowPolicyDiagnostics))p.previewRowPolicyDiagnostics=pick(c.previewRowPolicyDiagnostics,
   ['source','checkin','checkout','sourcePropertyId','primaryAmountJpy','availabilityStatus','classification','blockedOrLoginWarning','individualRowPolicyRejection']);
  if(Object.hasOwn(c,'informationDiagnostics')){
@@ -36,6 +41,14 @@ export function captureListingRunReport(r:RawListingRunReport):CapturedListingRu
  const d=JSON.parse(r.rawJson);
  if(!object(d)||d.run_id!==r.runId||d.dry_run!==false||!['rotating_market_refresh_success','rotating_market_refresh_partial_success'].includes(d.decision))throw Error('LISTING_REPORT_NOT_FINAL');
  const report=pick(d,['run_id','generated_at_jst','dry_run','decision']);
+ if(object(d.rate_cell_evidence)&&Array.isArray(d.rate_cell_evidence.captures)&&
+    d.rate_cell_evidence.captures.some((c:any)=>c?.channelZero===true)){
+  report.producer_observation=d.producer_observation;
+  report.db_synced=d.db_synced;report.collection_planner=d.collection_planner;
+  if(object(d.useful_quote_lane))report.useful_quote_lane=pick(d.useful_quote_lane,['status']);
+  if(object(d.trusted_append))report.trusted_append=pick(d.trusted_append,
+   ['status','mirror_exact_match','appended_row_ids','unsaved_row_ids']);
+ }
  if(Object.hasOwn(d,'rate_cell_evidence')){const e=d.rate_cell_evidence;report.rate_cell_evidence=object(e)?(Object.hasOwn(e,'captures')?{captures:Array.isArray(e.captures)?e.captures.map(capture):e.captures}:{}):e;}
  freeze(report);const ref=Object.freeze({kind:'CAPTURED_LISTING_REPORT_RECEIPT_V1' as const,runId:r.runId,rawSha256:r.rawSha256});
  receipts.set(ref,Object.freeze({report,retainedBytes:Buffer.byteLength(JSON.stringify(report)),rawBytes:bytes}));return ref;

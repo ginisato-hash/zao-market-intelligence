@@ -15,6 +15,12 @@
 
 export const MIN_PLAUSIBLE_BOOKING_PRICE_JPY = 1000;
 
+// Apply only when assessing a price. A genuine no-offer observation carries
+// the same warning and has its own dated, unfiltered evidence requirements.
+export function hasUnavailableWarning(flags: string | undefined): boolean {
+  return /sold_out_or_unavailable_detected/iu.test(flags ?? "");
+}
+
 export type PricePlausibilityReason =
   | "no_price"
   | "implausible_booking_price_under_1000"

@@ -12,6 +12,7 @@
 import Database from "better-sqlite3";
 import { existsSync, lstatSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { hasUnavailableWarning } from "../services/pricePlausibilityGuard";
 import {
   CONTEXT_PACK_FILES,
   buildAiTaskEntrypoint,
@@ -105,29 +106,44 @@ function readMirrorRows(db: Database.Database): MirrorRow[] {
       `SELECT row_id, source, canonical_property_name, source_property_id, source_url,
               checkin_date, checkout_date, stay_scope, availability_status, sold_out_flag,
               normalized_total_jpy, price_basis, basis_confidence, dp_usage, classification,
-              exclusion_reason, collected_at_jst
+              exclusion_reason, collected_at_jst,
+              CASE WHEN source = 'booking' AND
+                   (normalized_total_jpy IS NOT NULL OR availability_status IN ('available', 'available_price_basis'))
+                   THEN CASE WHEN json_valid(raw_json) THEN coalesce(json_extract(raw_json, '$.warning_flags'), '') END
+                   ELSE '' END AS price_warnings
        FROM market_signal_history`
     )
     .all() as Record<string, unknown>[];
-  return raw.map((r) => ({
-    row_id: String(r["row_id"] ?? ""),
-    source: String(r["source"] ?? ""),
-    canonical_property_name: String(r["canonical_property_name"] ?? ""),
-    source_property_id: String(r["source_property_id"] ?? ""),
-    source_url: String(r["source_url"] ?? ""),
-    checkin_date: String(r["checkin_date"] ?? ""),
-    checkout_date: String(r["checkout_date"] ?? ""),
-    stay_scope: String(r["stay_scope"] ?? ""),
-    availability_status: String(r["availability_status"] ?? ""),
-    sold_out_flag: Number(r["sold_out_flag"] ?? 0),
-    normalized_total_jpy: r["normalized_total_jpy"] === null || r["normalized_total_jpy"] === undefined ? null : Number(r["normalized_total_jpy"]),
-    price_basis: String(r["price_basis"] ?? ""),
-    basis_confidence: String(r["basis_confidence"] ?? ""),
-    dp_usage: String(r["dp_usage"] ?? ""),
-    classification: String(r["classification"] ?? ""),
-    exclusion_reason: String(r["exclusion_reason"] ?? ""),
-    collected_at_jst: String(r["collected_at_jst"] ?? "")
-  }));
+  return raw.map((r) => {
+    // Read only the warning for a priced observation. Keep the raw mirror
+    // immutable, including any historical sellout flag.
+    if (typeof r.price_warnings !== "string" || hasUnavailableWarning(r.price_warnings) ||
+        (r.availability_status === "sold_out_or_unavailable" && r.normalized_total_jpy !== null)) {
+      r = { ...r, availability_status: "unknown", sold_out_flag: 0, normalized_total_jpy: null,
+        dp_usage: "excluded", exclusion_reason: "conflicting_price_availability" };
+    } else if (r.availability_status === "sold_out_or_unavailable") {
+      r = { ...r, availability_status: "unknown", sold_out_flag: 0 };
+    }
+    return {
+      row_id: String(r["row_id"] ?? ""),
+      source: String(r["source"] ?? ""),
+      canonical_property_name: String(r["canonical_property_name"] ?? ""),
+      source_property_id: String(r["source_property_id"] ?? ""),
+      source_url: String(r["source_url"] ?? ""),
+      checkin_date: String(r["checkin_date"] ?? ""),
+      checkout_date: String(r["checkout_date"] ?? ""),
+      stay_scope: String(r["stay_scope"] ?? ""),
+      availability_status: String(r["availability_status"] ?? ""),
+      sold_out_flag: Number(r["sold_out_flag"] ?? 0),
+      normalized_total_jpy: r["normalized_total_jpy"] === null || r["normalized_total_jpy"] === undefined ? null : Number(r["normalized_total_jpy"]),
+      price_basis: String(r["price_basis"] ?? ""),
+      basis_confidence: String(r["basis_confidence"] ?? ""),
+      dp_usage: String(r["dp_usage"] ?? ""),
+      classification: String(r["classification"] ?? ""),
+      exclusion_reason: String(r["exclusion_reason"] ?? ""),
+      collected_at_jst: String(r["collected_at_jst"] ?? "")
+    };
+  });
 }
 
 function mtimeOrNull(path: string): string | null {

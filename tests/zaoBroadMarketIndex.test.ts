@@ -87,6 +87,20 @@ function fixtures(multipliers: readonly number[]) {
 }
 
 describe('Zao normalized regional listing curve', () => {
+    it.each([0.9,1.1])('refuses both directions when three aliases belong to one operator (%s)', (factor) => {
+        reports.clear();
+        const names = ['shinzanso-takamiya', 'jurin', 'meitoya-sou'];
+        const build = (date:string, at:string, change:number) => (['a','b','c'] as const).map((key,i) =>
+            fixtureRow(key,date,at,change,{source_slug_or_code:names[i]!}));
+        const rows = [...dates.flatMap(date => build(date,REFERENCE,1)),...build(dates[0]!,CURRENT,factor)];
+        const day = analyze(rows).days[0]!;
+        expect(day.current.map(p=>p.propertyId).sort()).toEqual(['a','b','c']);
+        expect(day.relativeIndex).toBeCloseTo(factor);
+        expect(day.currentShare.knownGroupMaxShare).toBe(1);
+        expect(day.referenceShare.knownGroupMaxShare).toBe(1);
+        expect(day.reasons).toContain('OPERATING_GROUP_MAJORITY');
+        expect(day.status).toBe('Y_ONLY');
+    });
     it('applies the same capture gate after projecting a bound original report', () => {
         const rows=fixtures([1.1,1.1,1.1]);
         const before=analyze(rows);

@@ -582,11 +582,18 @@ function deriveDpUsage(input: Record<string, string>): string {
   return "insufficient";
 }
 
-function toSoldOutFlag(input: Record<string, string>): number | null {
-  const value = `${input["sold_out_flag"] ?? ""} ${input["sold_out_status"] ?? ""} ${input["availability_status"] ?? ""}`.toLowerCase();
-  if (value.includes("sold_out") || value.includes("sold out")) return 1;
-  if (value.trim() === "") return null;
-  return 0;
+export function toSoldOutFlag(input: Record<string, string>): number | null {
+  const status=(input.sold_out_status??'').toLowerCase().trim();
+  const availability=(input.availability_status??'').toLowerCase().trim();
+  const flag=(input.sold_out_flag??'').toLowerCase().trim();
+  // Exact tokens only. The old substring test included "not_sold_out".
+  // Historical raw records are preserved. An OTA with no offer for this
+  // search is not proof of physical sell-out, even with a zero price.
+  if(['channel_unavailable','unknown','sold_out_or_unavailable','not_sold_out_confirmed'].includes(status)||
+     ['sold_out_or_unavailable','unknown','unavailable','fetch_failed','blocked'].includes(availability))return null;
+  const zero=['sold_out','sold out'].includes(status)||['sold_out','sold out'].includes(availability)||['1','true'].includes(flag);
+  const open=['not_sold_out','available'].includes(status)||['available','available_price_basis'].includes(availability)||['0','false'].includes(flag);
+  return zero===open?null:zero?1:0;
 }
 
 function toNullableInteger(value: string | undefined): number | null {

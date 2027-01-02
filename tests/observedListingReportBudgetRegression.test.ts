@@ -6,7 +6,7 @@ import {buildRowHash} from '../src/services/localHistorySchemaDesign';
 import {digest} from '../src/services/marketRowPriceQuality';
 import {captureObservedListingCanonicalInput} from '../src/services/observedListingCanonicalInput';
 import {analyzeObservedListingRelative,type ListingCanonicalRow} from '../src/services/observedListingRelative';
-import {consumeListingReportBytes,LISTING_REPORT_TOTAL_BYTES,LISTING_REPORT_FILE_BYTES} from '../src/services/observedListingReportBudget';
+import {serializeCollectorJson,consumeListingReportBytes,LISTING_REPORT_TOTAL_BYTES,LISTING_REPORT_FILE_BYTES} from '../src/services/observedListingReportBudget';
 import {captureListingRunReport,readCapturedListingRunReport} from '../src/services/observedListingReportReceipt';
 import type {RmsQuoteRequest} from '../src/services/rmsQuoteRequest';
 const dirs:string[]=[],asOf='2026-11-01T03:00:00.000Z',date='2027-01-06',sha=(b:string)=>createHash('sha256').update(b).digest('hex');
@@ -33,3 +33,30 @@ it('a failed-final receipt above old16MiB remains quarantined and cannot be a co
 it('raw report tampering stays refused by analyzer binding and final source readback',()=>{const f=fixture(),x=capture(f),{sourceSnapshotSha256,...snapshot}=x.manifest;expect(()=>analyzeObservedListingRelative({rows:f.rows,attempts:[],reports:f.reports.map((r,i)=>i===0?{...r,rawSha256:'0'.repeat(64)}:r),sourceSnapshot:snapshot,targetDates:[date],asOf,policy,sourceSnapshotSha256,baselineBundleSha256:f.request.source.bundleSha256})).toThrow('LISTING_REPORT_RECEIPT_BINDING');writeFileSync(f.paths[0]!,f.reports[0]!.rawJson+' ');expect(()=>x.assertUnchanged()).toThrow('LISTING_CANONICAL_CHANGED');});
 it('existing90-report cache count is retained even while total bytes remain below32MiB',()=>{const f=fixture(1000,91);expect(()=>capture(f)).toThrow('LISTING_REPORT_BUDGET');});
 it('finite32MiB accounting accepts its exact boundary and rejects overflow or nonfinite inputs',()=>{expect(consumeListingReportBytes(LISTING_REPORT_TOTAL_BYTES-1,1)).toBe(LISTING_REPORT_TOTAL_BYTES);expect(()=>consumeListingReportBytes(LISTING_REPORT_TOTAL_BYTES,1)).toThrow('LISTING_REPORT_TOTAL_BUDGET');expect(()=>consumeListingReportBytes(0,LISTING_REPORT_FILE_BYTES+1)).toThrow('LISTING_REPORT_FILE_BUDGET');expect(()=>consumeListingReportBytes(NaN,1)).toThrow();});
+
+it('bounds diagnostics for sixty full sessions without dropping a single guard or changing any receipt projection',()=>{
+ const entry={propertySlug:'synthetic',stayDate:date,pageFinalBlockStateVerified:false,informationFailureCode:'ABORT_FAILED',
+   protocolPostFetch:{pending:1000,boundMain:1000},initialLoadReadiness:{pendingRequests:1000,initialDiagnostics:{drain:{pendingAtStart:1000}}}};
+ const rows=Array.from({length:60},()=>entry);
+ const runId='test-run',report={run_id:runId,decision:'rotating_market_refresh_success',dry_run:false,
+  rate_cell_evidence:{schema:'ZMI_BOOKING_RATE_CELLS_V1',captures:rows},pad:'市場'};
+ const format=(v:unknown)=>JSON.stringify(v,null,2)+'\n';
+ const enriched={...report,rate_cell_evidence:{...report.rate_cell_evidence,captures:rows.map(row=>({...row,
+  protocolPostFetch:{...row.protocolPostFetch,currentDocument:{schema:'CDP_POST_FETCH_PHASES_V1',start:'I'.repeat(1000),firstHeaders:'-'.repeat(1000),end:'-'.repeat(1000),outcome:'P'.repeat(1000)}},
+  initialLoadReadiness:{...row.initialLoadReadiness,initialDiagnostics:{...row.initialLoadReadiness.initialDiagnostics,cohorts:{fromDrainStart:1000}}}
+ }))}};
+ const fit=(obj:typeof report,offset=0)=>obj.pad+='x'.repeat(LISTING_REPORT_FILE_BYTES-Buffer.byteLength(format(obj))+offset);
+ fit(enriched);
+ expect(serializeCollectorJson(enriched)).toBe(format(enriched));
+ enriched.pad+='x';
+ const trimmed=serializeCollectorJson(enriched);
+ expect(JSON.parse(trimmed)).toEqual({...report,pad:enriched.pad,requestPhaseDiagnosticsOmitted:'REPORT_BYTE_LIMIT'});
+ expect(enriched.rate_cell_evidence.captures[59]?.protocolPostFetch.currentDocument.start).toHaveLength(1000);
+ const receiptOf=(rawJson:string)=>readCapturedListingRunReport(captureListingRunReport({runId,rawJson,rawSha256:sha(rawJson)})).report;
+ expect(receiptOf(trimmed)).toEqual(receiptOf(format(report)));
+ fit(report);enriched.pad=report.pad;
+ expect(serializeCollectorJson(enriched)).toBe(format(report));
+ enriched.pad+='x';report.pad+='x';
+ expect(serializeCollectorJson(enriched)).toBe(format(report));
+ expect(()=>receiptOf(serializeCollectorJson(enriched))).toThrow('LISTING_REPORT_FILE_BUDGET');
+});

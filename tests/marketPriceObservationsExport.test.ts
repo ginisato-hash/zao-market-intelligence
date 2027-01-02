@@ -9,6 +9,15 @@ const source = (rows: string[]) => ({ kind: 'HISTORY' as const, file: 'zao_signa
   raw: Buffer.from([fields.join(','), ...rows].join('\n')) });
 
 describe('unaggregated public market price observations', () => {
+  it('drops only the unverified amount in a mixed-availability observation', () => {
+    const a = sample('a','2026-06-01T08:00:00+09:00','booking','38000','available_price_basis');
+    const b = sample('b','2026-06-01T08:01:00+09:00','booking','35000','available_price_basis');
+    const result = buildMarketPriceObservations([{ ...source([]), raw: Buffer.from([
+      [...fields,'warning_flags'].join(','), a+',sold_out_or_unavailable_detected;price_seen', b+','
+    ].join('\n')) }]);
+    expect(result.manifest).toMatchObject({sourceRows:2, points:1, excluded:{UNVERIFIED_PRICE:1}});
+    expect(result.observed[0]![1]).toBe(35000);
+  });
   it('retains every identical coordinate and keeps previous dates; rejects absent prices and duplicate copies', () => {
     const first = sample('a', '2026-06-01T08:00:00+09:00', 'booking', '21000');
     const later = sample('a', '2026-06-01T09:00:00+09:00', 'booking', '21000');

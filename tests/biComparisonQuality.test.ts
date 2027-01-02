@@ -44,6 +44,9 @@ describe("BI comparison eligibility and provenance", () => {
   });
   it("never promotes unavailable, conflicting, excluded, wrong-party or unsupported dates in the unified display", () => {
     const base = row("HAMMOND", 40000);
+    const mixed = { ...base, warning_flags: "sold_out_or_unavailable_detected;price_seen" };
+    expect(biAnchor(mixed, now)).toMatchObject({tier: "availability_unverified", status: "unknown", price: null});
+    expect(view([row("HAMMOND", 39250, 2), mixed]).median_directional_price).toBeNull();
     for (const v of [row("HAMMOND", 40000, -1), row("HAMMOND", 40000, 1, "2028-01-15"),
       excluded(base, "excluded_room_type_large"), { ...base, occupancy_basis: "1_adults_1_rooms" },
       { ...base, availability_status_raw: "sold_out" }]) expect(view([v]).median_directional_price).toBeNull();
@@ -55,6 +58,11 @@ describe("BI comparison eligibility and provenance", () => {
     const data = "c".repeat(64) + ",booking,HAMMOND,h,2027-02-19,2027-02-20," + at(1) + ",2,0,1,1,JPY,2_adults_1_room_1_night,available_price_basis,not_sold_out,39254,visible_booking_price_directional_only,B,official_visible_adder_not_available,B,true,false,true,false,room_basis=confirmed_two_person_standard_room";
     const parsed = parseHistoryForPriceHistory([{ filename: "canonical.csv", content: header + "\n" + data }]).rows[0]!;
     expect(biAnchor(parsed, now).tier).toBe("directional");
+    const mixed = parseHistoryForPriceHistory([{ filename: "canonical.csv",
+      content: header + ",warning_flags\n" + data + ",sold_out_or_unavailable_detected" }]).rows[0]!;
+    expect(mixed).toMatchObject({ warning_flags: "sold_out_or_unavailable_detected", normalized_total_price: null,
+      observed_at: parsed.observed_at, availability_status_raw: "unknown", is_price_excluded_from_dp: true,
+      is_price_usable_for_dp_directional: false, evidence: { rowHash: parsed.evidence!.rowHash, soldOut:"unknown" } });
     expect(parsed.evidence?.rowHash).toBe("c".repeat(64));
     expect(biAnchor({ ...parsed, basis_confidence: "A", evidence: { ...parsed.evidence!, direct: true, priceGrade: "A" } }, now).tier).toBe("directional");
   });

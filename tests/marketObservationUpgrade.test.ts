@@ -5,6 +5,8 @@
 // generators depend on. No RMS/pricing/Beds24 code is touched by this file.
 
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   buildObservationHash,
   buildObservationId,
@@ -24,6 +26,7 @@ import {
 } from "../src/services/marketObservationTransitions";
 import { extractInventoryScarcitySignal } from "../src/services/inventoryScarcityExtraction";
 import { suppressRetryDuplicates } from "../src/services/collectorRunManifest";
+import { bookingObservationStatus, jalanObservationStatus, coreJalanProducts, coreJalanRoomName, coreTargetMatches } from "../src/services/coreObservationEvidence";
 import { assessDataQuality, computeMarketCompressionRawFeatures } from "../src/services/marketObservationQuality";
 import { selectAcceptedJalanPriceCandidateLayered, type JalanAcceptedPricePolicy } from "../src/collectors/jalanAcceptedPricePolicy";
 import { CORE_COMPETITORS } from "../src/services/coreCompetitorTargets";
@@ -188,6 +191,69 @@ describe("ZMI-MKT-OBS01 - §11 duplicate suppression (retry only, not real repea
     expect(suppressedCount).toBe(1);
     expect(kept).toHaveLength(2);
     expect(kept.map((r) => r.collectorRunId)).toEqual(["run1", "run2"]);
+  });
+});
+
+describe("CORE observation evidence", () => {
+  const scope = { property_identity_confirmed:true, date_condition_evidence:true,
+    stay_scope_evidence:true, error_reason:"selected_date_calendar_sold_out" };
+  const calendar = "空室情報\n2027年1月\n月\t火\t水\t木\t金\t土\t日\n1\n▲\n2\n×\n×：空室なし";
+  it("checks the served query and rejects duplicate or changed room scopes", () => {
+    const requested="https://www.jalan.net/yad123456/plan/?roomCrack=200000&stayDay=02";
+    expect(coreTargetMatches(requested,requested+"&lang=ja")).toBe(true);
+    expect(coreTargetMatches(requested,requested+"&roomCrack=200000")).toBe(false);
+    expect(coreTargetMatches(requested,requested.replace("200000","210000"))).toBe(false);
+    expect(coreTargetMatches(requested,requested.replace("123456","1234567"))).toBe(false);
+    expect(coreTargetMatches(requested,requested.replace("02","03"))).toBe(false);
+  });
+  it("keeps ambiguous Booking unavailability out of sold-out transitions", () => {
+    expect(bookingObservationStatus("booking_rendered_sold_out_or_unavailable")).toBe("UNKNOWN");
+    expect(bookingObservationStatus("booking_rendered_captcha_or_security")).toBe("COLLECTION_FAILED");
+  });
+  it("excludes rooms for one and suggested hotels from a two-adult product search", () => {
+    const text=readFileSync(resolve(__dirname,"fixtures/jalan/yoshidaya_multi_room.txt"),"utf8");
+    const before=coreJalanProducts(text);
+    expect(before.length).toBeGreaterThan(1);
+    expect(coreJalanProducts(text.replace("【和室12.5畳】","【和室12.5畳】定員1名のみ"))).toHaveLength(before.length-1);
+    expect(coreJalanProducts("現在の検索条件に近い宿\n"+text)).toEqual([]);
+  });
+  it("keeps rooms with a shared label distinct, including a later observation without a sibling", () => {
+    const name=(s:string)=>coreJalanRoomName("倶楽部ルーム","【倶楽部ルーム】"+s);
+    const a=name("和室ベッド10畳　30㎡　バス・トイレ付／禁煙\n47,250円\nあと3部屋");
+    const b=name("和室ベッド8畳　21㎡　トイレ付／禁煙\n※バスなし\n41,476円");
+    const c=name("和室ベッド★36㎡・10畳　トイレ付／禁煙");
+    expect(new Set([a,b,c]).size).toBe(3);
+    expect(a).toContain("バス付");
+    expect(b).toContain("バスなし");
+    expect(c).not.toContain("バスなし");
+    expect(a).toBe(name("30m² １０畳 バストイレ付 禁煙\nポイント2%\n52,000円\nあと1部屋"));
+    expect(name("当日限定 1000円OFF\nあと1部屋")).toBe("倶楽部ルーム");
+  });
+  it("requires the selected day, calendar, stay and property rather than a legend or another month", () => {
+    const status=(text:string, day="2027-01-02", proof=scope)=>jalanObservationStatus("sold_out",200,proof,day,text);
+    expect(status(calendar)).toBe("SOLD_OUT");
+    expect(status(calendar.replace("▲","2\n部屋"))).toBe("SOLD_OUT");
+    expect(status("現在の検索条件に近い宿\n"+calendar)).toBe("UNKNOWN");
+    expect(status(calendar,"2027-01-01")).toBe("UNKNOWN");
+    expect(status(calendar.replace("2\n×","2"))).toBe("UNKNOWN");
+    expect(status(calendar.replace("2\n×","2027年2月\n2\n×"))).toBe("UNKNOWN");
+    expect(status(calendar,undefined,{...scope,stay_scope_evidence:false})).toBe("UNKNOWN");
+    expect(status(calendar,undefined,{...scope,error_reason:"price_basis_or_date_scope_unclear"})).toBe("UNKNOWN");
+    expect(jalanObservationStatus("available",200,scope,"2027-01-02","宿が予約受付を停止中です。他の宿をご利用ください。")).toBe("PARSE_FAILED");
+    expect(jalanObservationStatus("available",200,{...scope,property_identity_confirmed:false},"2027-01-02","")).toBe("UNKNOWN");
+  });
+  it("keeps different prices as conflict evidence, even when the first amount is repeated", () => {
+    const a=makeRow({sourcePlatform:"jalan",rawEvidenceHash:"a".repeat(64)});
+    const b={...a,observedPrice:6000,rawEvidenceHash:"b".repeat(64)};
+    const other={...a,ratePlanKey:"different"};
+    const result=suppressRetryDuplicates([a,b,a,other]);
+    expect(result.suppressedCount).toBe(1);
+    expect(result.conflicts[0]?.candidates).toEqual([a,b,a]);
+    expect(result.kept).toHaveLength(2);
+    expect(result.kept[0]).toMatchObject({availabilityStatus:"UNKNOWN",observedPrice:null,inventoryCount:null,sourceQuality:"LOW"});
+    expect(result.kept[0]!.observationHash).toBe(buildObservationHash(result.kept[0]!));
+    expect(result.kept[1]).toEqual(other);
+    expect(a.observedPrice).toBe(11500);
   });
 });
 

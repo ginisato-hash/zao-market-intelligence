@@ -30,7 +30,7 @@ import {
 import { collectTarget, ensureJalanDebugDirs } from "./probeJalanBoundedCollectionImproved";
 import { type JalanProbeTarget } from "../services/jalanBoundedCollectionProbe";
 import { CORE_COMPETITORS, type CoreCompetitorTarget } from "../services/coreCompetitorTargets";
-import { extractJalanProductRecords, buildJalanProductKey } from "../collectors/jalanProductBlockExtractor";
+import { buildJalanProductKey } from "../collectors/jalanProductBlockExtractor";
 import { buildRoomProductKey, buildRatePlanKey } from "../services/productIdentityStabilization";
 import { extractInventoryScarcitySignal } from "../services/inventoryScarcityExtraction";
 import {
@@ -38,10 +38,10 @@ import {
   buildObservationHash,
   hashRawEvidence,
   type MarketObservationRow,
-  type ObservationAvailabilityStatus,
   type ObservationSourceQuality
 } from "../services/marketObservationSchema";
 import { suppressRetryDuplicates, buildRunManifest } from "../services/collectorRunManifest";
+import { bookingObservationStatus, jalanObservationStatus, coreJalanProducts, coreTargetMatches } from "../services/coreObservationEvidence";
 import { appendMarketObservations } from "../services/marketObservationAppend";
 import { buildAdjacentTransitionPairs, generateBinaryTransition, generateNumericInventoryTransition, generatePriceTransition } from "../services/marketObservationTransitions";
 import { assessDataQuality } from "../services/marketObservationQuality";
@@ -89,41 +89,6 @@ function addDays(iso: string, n: number): string {
 // every run — never asymmetric between properties or between an AM/PM pass.
 function fixedHorizon(todayIso: string): string[] {
   return Array.from({ length: HORIZON_DAYS }, (_, i) => addDays(todayIso, i + 1));
-}
-
-function bookingClassificationToAvailability(classification: string): ObservationAvailabilityStatus {
-  switch (classification) {
-    case "booking_rendered_price_basis_candidate_found":
-      return "AVAILABLE";
-    case "booking_rendered_sold_out_or_unavailable":
-      return "SOLD_OUT";
-    case "booking_rendered_not_found":
-      return "NOT_LISTED";
-    case "booking_rendered_navigation_failed":
-    case "booking_rendered_captcha_or_security":
-    case "booking_rendered_login_required":
-      return "COLLECTION_FAILED";
-    case "booking_rendered_empty_or_near_empty":
-      return "PARSE_FAILED";
-    default:
-      return "UNKNOWN"; // e.g. booking_rendered_content_visible_no_safe_price — content visible, no safe read
-  }
-}
-
-function jalanStatusToAvailability(status: string): ObservationAvailabilityStatus {
-  switch (status) {
-    case "available":
-      return "AVAILABLE";
-    case "sold_out":
-      return "SOLD_OUT";
-    case "not_listed":
-    case "not_found":
-      return "NOT_LISTED";
-    case "failed":
-      return "COLLECTION_FAILED";
-    default:
-      return "UNKNOWN";
-  }
 }
 
 async function collectBookingObservations(input: {
@@ -178,10 +143,16 @@ async function collectBookingObservations(input: {
           signals,
           debugArtifactPath: input.debugPath
         });
-        const availability = bookingClassificationToAvailability(domRow.classification);
+        const block = classifyBlock(httpStatus, `${pageTitle}\n${bodyText}\n${error}`);
+        const outcome = bookingObservationStatus(domRow.classification);
+        const availability = block || !loaded || error || (httpStatus !== 200 && httpStatus !== 404)
+          ? "COLLECTION_FAILED" : httpStatus === 404 ? "NOT_LISTED"
+          : !coreTargetMatches(probeUrl, finalUrl) ? "UNKNOWN"
+          : outcome === "AVAILABLE" && !signals.primaryPriceCandidate?.numericValue ? "PARSE_FAILED" : outcome;
         if (availability === "PARSE_FAILED") parseFailures += 1;
 
-        const scarcity = extractInventoryScarcitySignal(signals.primaryRoomCardText);
+        const scarcity = availability === "AVAILABLE" ? extractInventoryScarcitySignal(signals.primaryRoomCardText)
+          : { inventoryCount:null, inventoryCountSemantics:"UNKNOWN" as const, inventoryScope:"UNKNOWN" as const };
         const roomProductKey = buildRoomProductKey({ roomTypeName: signals.primaryRoomName, bedHint: signals.primaryBedHint });
         const ratePlanKey = ""; // Booking source capability: no distinct rate-plan text separate from the room card today (§3, honest UNKNOWN)
 
@@ -197,7 +168,7 @@ async function collectBookingObservations(input: {
           searchRooms: 1,
           lengthOfStay: 1,
           currency: "JPY",
-          observedPrice: signals.primaryPriceCandidate?.numericValue ?? null,
+          observedPrice: availability === "AVAILABLE" ? signals.primaryPriceCandidate?.numericValue ?? null : null,
           availabilityStatus: availability,
           inventoryCount: scarcity.inventoryCount,
           inventoryCountSemantics: scarcity.inventoryCountSemantics,
@@ -222,7 +193,6 @@ async function collectBookingObservations(input: {
           collectorRunId: input.runId
         });
 
-        const block = classifyBlock(httpStatus, `${pageTitle}\n${bodyText}\n${error}`);
         if (block !== null) {
           consecutiveBlocks += 1;
           rateLimitEvents += 1;
@@ -289,7 +259,9 @@ async function collectJalanObservations(input: {
           csvPath: resolve(OUT_DIR, `${input.runId}_jalan.csv`)
         });
         const { row, bodyText } = runResult;
-        const pageAvailability = jalanStatusToAvailability(row.availability_status);
+        const { http_status, final_url } = runResult.pageResult;
+        const pageAvailability = http_status === 200 && !coreTargetMatches(target.target_url, final_url)
+          ? "UNKNOWN" : jalanObservationStatus(row.availability_status, http_status, runResult.candidate, stayDate, bodyText);
         const observedAtJst = jstIso();
 
         // PART A: one observation per (room product x rate plan), each field
@@ -297,13 +269,13 @@ async function collectJalanObservations(input: {
         // one-row-per-date shape, which had to pick a single "representative"
         // product out of a page listing many and consequently mixed one
         // room's name with another's price and a third's scarcity badge.
-        const products = extractJalanProductRecords(bodyText);
+        const products = pageAvailability === "AVAILABLE" ? coreJalanProducts(bodyText) : [];
         if (products.length === 0) {
           // No parseable product rows. Distinguish an honest page-level
           // sold-out / not-listed / navigation failure (recorded as such, with
           // no product identity) from a genuine parse failure on a page that
           // DID render content — never silently drop the cell either way.
-          if (pageAvailability === "AVAILABLE" && bodyText.trim() !== "") parseFailures += 1;
+          if (pageAvailability === "AVAILABLE" || pageAvailability === "PARSE_FAILED") parseFailures += 1;
           const partial = {
             propertyId: competitor.propertyId,
             sourcePlatform: "jalan" as const,
@@ -437,7 +409,7 @@ async function run(): Promise<void> {
     const deadlineHit = booking.deadlineHit || jalan.deadlineHit;
     if (deadlineHit) console.log(`run_deadline_exceeded=true`);
     const allRows = [...booking.rows, ...jalan.rows];
-    const { kept, suppressedCount } = suppressRetryDuplicates(allRows);
+    const { kept, suppressedCount, conflicts } = suppressRetryDuplicates(allRows);
     const completedAt = jstIso();
 
     const manifest = buildRunManifest({
@@ -482,6 +454,7 @@ async function run(): Promise<void> {
       `${JSON.stringify(
         {
           manifest,
+          product_conflicts: conflicts,
           quality,
           schedule_guards: {
             run_timeout_ms: RUN_TIMEOUT_MS,

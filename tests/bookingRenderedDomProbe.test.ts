@@ -50,6 +50,14 @@ function signals(text = visibleText()) {
   });
 }
 
+it("retains a conflicting amount only in the probe, without inferring a sale or zero inventory", () => {
+  const s = signals(visibleText() + " この日は満室です");
+  expect(s.soldOutOrUnavailableDetected).toBe(true);
+  expect(s.primaryPriceCandidate?.numericValue).toBe(64790);
+  expect(classifyBookingRenderedDom(s)).toBe("booking_rendered_content_visible_no_safe_price");
+  expect(classifyBookingRenderedDom({ ...s, captchaOrSecurityDetected: true })).toBe("booking_rendered_captcha_or_security");
+});
+
 describe("Booking URL helpers", () => {
   it("builds fixed date-scoped Booking URL with adults/rooms/currency/language", () => {
     const url = buildBookingRenderedDomUrl({ ...target, checkin: "2026-08-10" });

@@ -87,7 +87,7 @@ export function recordNormalObservedListing(env:Record<string,string|undefined>,
     writeFileSync(owned,bytes);fsyncSync(owned);sourceCurrent();linkSync(temporary,target);dirSync();
    }finally{try{const a=lstatSync(temporary),b=fstatSync(owned);if(a.dev===b.dev&&a.ino===b.ino)unlinkSync(temporary);}finally{closeSync(owned);}}
    if(!bounded(target,4*1024*1024).equals(bytes))throw Error('LISTING_IMMUTABLE_READBACK');
-   result={...result,broadStatus:'PUBLISHED',broadIndexSha256:index.indexSha256,broadSupportedDays:index.days.filter(d=>d.status!=='Y_ONLY').length};
+   result={...result,broadStatus:'PUBLISHED',broadIndexSha256:index.indexSha256,broadSupportedDays:index.days.filter(d=>d.status!=='Y_ONLY'||d.supply?.applied).length};
   };
  }catch(error){result={status:'LISTING_UNVERIFIED_PREVIOUS_EXPIRY_AND_ATTEMPT_GUARDS_RETAINED',failureStage:stage,failureCode:observedListingFailureCode(error)};}
  finally{if(lock){try{if(lock.inTransaction)lock.exec('ROLLBACK');}catch{cleanupFailed=true;}try{lock.close();}catch{cleanupFailed=true;}}}

@@ -16,7 +16,7 @@
 //     D+31..D+60 within 3 days, D+61..D+90 within 7 days;
 //   - live Booking execution remains capped per invocation — never a single
 //     burst of hundreds of live page loads;
-//   - competitor rows are appended ONLY via the EXISTING, unmodified
+//   - competitor rows are appended ONLY via the shared, gated
 //     plan:booking-market-recrawl-append (its own_property_rows===0 gate is
 //     exactly the right guard for competitor market evidence integrity);
 //   - own-property rows use the SAME underlying primitives (buildProposedHistoryRow
@@ -47,10 +47,12 @@ import { runRealAppend } from "../services/localHistoryRealAppend";
 import { combineAppendOutcomes, TRUSTED_MIRROR_FLAG, trustedAppendAndMirror, type TrustedAppendResult } from "../services/freshHistoryToDbSync";
 import { HISTORY_CSV_HEADERS, type HistoryRow } from "../services/localHistorySchemaDesign";
 import { historyRowFromCsvRecord, parseCsv } from "../services/localHistoryAppendValidationPolicy";
-import { backoffDelayMs, classifyBlock, jitterDelayMs, shouldEarlyStop, sleep } from "../services/crawlThrottlePolicy";
+import { BookingUiBlockGuard } from "../services/bookingUiBlockGuard";
+import { classifyBlock, jitterDelayMs, sleep } from "../services/crawlThrottlePolicy";
 import { buildPriorityCompetitorTargets, buildOwnPropertyTargets, todayJstIso, type RecrawlTarget } from "../services/priorityRecrawlTargets";
 import { isOwnPropertyName } from "../services/ownPropertyTargets";
 import { buildRefreshPlan, roundRobinByGroup, rotateWithinGroup, todaysSelectedTargets } from "../services/priorityRefreshTiers";
+import { CRITICAL_FORMAT, criticalDigest, guardCriticalContext, observeCriticalPage, verifiedCriticalPage, type CriticalDocument } from "../services/pricingCriticalIdentity";
 import { validatePrimaryPriceNumeric } from "../services/pricePlausibilityGuard";
 
 const HISTORY_DIR = ".data/history";
@@ -81,14 +83,17 @@ function bookingOnly(targets: readonly RecrawlTarget[]): RecrawlTarget[] {
   return targets.filter((t) => t.source === "booking");
 }
 
+type CapturedRow = PreviewRow & { document_evidence?: CriticalDocument };
 interface LiveError { property: string; checkin: string; error: string }
 
-async function collectLive(cells: readonly RecrawlTarget[], debugRootPath: string, collectedAtJst: string, timeoutMs: number): Promise<{ rows: PreviewRow[]; errors: LiveError[] }> {
-  const rows: PreviewRow[] = [];
+async function collectLive(cells: readonly RecrawlTarget[], debugRootPath: string, collectedAtJst: string, timeoutMs: number): Promise<{ rows: CapturedRow[]; errors: LiveError[] }> {
+  const rows: CapturedRow[] = [];
   const errors: LiveError[] = [];
   const browser = await chromium.launch({ headless: true });
-  const context = await browser.newContext({ userAgent: USER_AGENT, locale: "ja-JP" });
-  let consecutiveBlocks = 0, backoffAttempt = 0, pageCount = 0;
+  const context = await browser.newContext({ userAgent: USER_AGENT, locale: "ja-JP", serviceWorkers: "block" })
+    .catch(async e => { await browser.close(); throw e; });
+  const boundary = guardCriticalContext(context);
+  let pageCount = 0;
   try {
     for (const cell of cells) {
       if (pageCount >= MAX_PAGES_PER_BATCH) break;
@@ -100,29 +105,65 @@ async function collectLive(cells: readonly RecrawlTarget[], debugRootPath: strin
       const artifactDir = join(debugRootPath, `${cell.property_slug}_${cell.checkin}`);
       await mkdir(artifactDir, { recursive: true });
       const screenshotPath = join(artifactDir, "screenshot.png");
-      const page = await context.newPage();
+      const page = await boundary.nextPage();
       page.setDefaultTimeout(timeoutMs);
+      const guard = new BookingUiBlockGuard(page);
+      let responseUrl = "", afterUrl = "";
+      let observer: Awaited<ReturnType<typeof observeCriticalPage>> | undefined;
+      let document: CriticalDocument | null = null;
       let loaded = false, httpStatus = 0, finalUrl = probeUrl, pageTitle = "", bodyText = "", error = "";
       try {
+        if (cell.target_type === "competitor") observer = await observeCriticalPage(page, guard, target.slug, cell.checkin);
+        boundary.check();
         const response = await page.goto(probeUrl, { waitUntil: "domcontentloaded", timeout: timeoutMs });
+        responseUrl = response?.url() ?? "";
         loaded = response !== null; httpStatus = response?.status() ?? 0;
         await page.waitForTimeout(5_000);
+        boundary.check();
+        const finish = await observer?.bind(response);
         finalUrl = page.url();
+        await page.screenshot({ path: screenshotPath, fullPage: true }).catch(() => undefined);
+        boundary.check();
         pageTitle = await page.title().catch(() => "");
         bodyText = await page.locator("body").innerText({ timeout: 8_000 }).catch(() => "");
-        await page.screenshot({ path: screenshotPath, fullPage: true }).catch(() => undefined);
-      } catch (caught) { error = caught instanceof Error ? caught.message : String(caught); finalUrl = page.url() || probeUrl; }
-      finally { await page.close().catch(() => undefined); }
+        afterUrl = page.url();
+        if (finish) document = await finish(bodyText);
+        else await guard.requireClear();
+      } catch (caught) {
+        error = cell.target_type === "competitor" ? "CRITICAL_READ_FAILED" : caught instanceof Error ? caught.message : String(caught);
+        finalUrl = page.url() || probeUrl;
+      } finally {
+        await observer?.dispose().catch(() => { error = "CRITICAL_OBSERVER_CLOSE_FAILED"; });
+        await page.close().catch(() => { error = "CRITICAL_PAGE_CLOSE_FAILED"; });
+        guard.dispose();
+      }
+      boundary.check();
       if (error !== "") errors.push({ property: cell.canonical_property_name, checkin: cell.checkin, error });
-      const signals = analyzeBookingRenderedDomSignals({ target, checkin: cell.checkin, checkout, loaded, httpStatus, finalUrl, pageTitle, bodyText, error });
+      const signals = analyzeBookingRenderedDomSignals({ target, checkin: cell.checkin, checkout, loaded, httpStatus: document?.current_status || httpStatus, finalUrl, pageTitle, bodyText, error });
       const domRow: BookingRenderedDomRow = buildBookingRenderedDomRow({ target, checkin: cell.checkin, checkout, probeUrl, signals, debugArtifactPath: artifactDir });
-      rows.push(toPreviewRow(domRow, { screenshotPath, debugPath: artifactDir, collectedAtJst }));
+      const block = guard.reason ?? classifyBlock(httpStatus, `${pageTitle}\n${bodyText}\n${error}`);
+      // Any Booking denial (including subresources and late responses) ends
+      // this invocation before the next page, own batch or append.
+      if (block !== null || guard.hardStop || !guard.stateVerified || signals.captchaOrSecurityDetected ||
+          domRow.classification === "booking_rendered_login_required" || !page.isClosed()) {
+        throw new Error("CRITICAL_BOOKING_STOP_" + (block ?? (!page.isClosed() ? "PAGE_OPEN" : "SECURITY")));
+      }
+      const pageBound = cell.target_type !== "competitor" || verifiedCriticalPage({
+        blocked: signals.notFoundDetected, httpStatus,
+        document, responseUrl, beforeUrl: finalUrl, afterUrl, slug: target.slug, checkin: cell.checkin, error, bodyText
+      });
+      if (pageBound) {
+        const preview: CapturedRow = toPreviewRow(domRow, { screenshotPath, debugPath: artifactDir, collectedAtJst });
+        if (document) preview.document_evidence = document;
+        rows.push(preview);
+      }
+      else if (!error) errors.push({ property: cell.canonical_property_name, checkin: cell.checkin, error: "CRITICAL_UNVERIFIED_PAGE" });
       await writeFile(join(artifactDir, "probe_url_sanitized.txt"), sanitizeBookingUrl(probeUrl), "utf8");
-      const block = classifyBlock(httpStatus, `${pageTitle}\n${bodyText}\n${error}`);
-      if (block !== null) { consecutiveBlocks += 1; await sleep(backoffDelayMs(backoffAttempt)); backoffAttempt += 1; if (shouldEarlyStop(consecutiveBlocks)) break; }
-      else { consecutiveBlocks = 0; backoffAttempt = 0; }
     }
-  } finally { await context.close().catch(() => undefined); await browser.close().catch(() => undefined); }
+  } finally {
+    try { await context.close(); } finally { await browser.close(); }
+  }
+  boundary.check();
   return { rows, errors };
 }
 
@@ -133,7 +174,7 @@ async function collectLive(cells: readonly RecrawlTarget[], debugRootPath: strin
 // the competitor artifact runBookingMarketRecrawlAppendPlan.ts reads — that
 // script appends ANY new-rowId observation regardless of price, so keeping
 // it out of the artifact entirely (rather than trying to gate it inside that
-// shared, unmodified script) is what stops it from being recorded as if we
+// shared, gated script) is what stops it from being recorded as if we
 // successfully checked the date.
 function isNoUsableRoomPrice(r: PreviewRow): boolean {
   return r.primary_price_numeric === null && r.availability_status !== "sold_out_or_unavailable";
@@ -292,17 +333,21 @@ async function run(): Promise<void> {
   mkdirSync(resolve(OUT_DIR), { recursive: true });
 
   let competitorArtifactPath = "";
-  let competitorRows: PreviewRow[] = [];
+  let competitorArtifactDigest = "";
   if (selectedCompetitor.length > 0) {
     const { rows, errors } = await collectLive(selectedCompetitor, join(debugPath, "competitor"), collectedAtJst, 45_000);
-    competitorRows = rows;
     const s = summarize(rows);
     const runId = `pricing_critical_competitor_recrawl_${ts()}`;
     const usableRows = rows.filter((r) => !isNoUsableRoomPrice(r));
     const noUsableRoomPrice = rows.length - usableRows.length;
-    const result = { generated_at_jst: collectedAtJst, selection_model: "stateless_tiered_date_sla", live_collection_executed: true, errors, rows: usableRows.map((r) => ({ canonical_property_name: r.canonical_property_name, checkin: r.checkin, room_basis: r.room_basis, room_basis_reason: r.room_basis_reason, primary_room_name: r.primary_room_name, primary_bed_hint: r.primary_bed_hint, primary_price_numeric: r.primary_price_numeric, classification: r.classification, availability_status: r.availability_status })) };
+    const result = { format: CRITICAL_FORMAT, generated_at_jst: collectedAtJst, selection_model: "stateless_tiered_date_sla", live_collection_executed: true, errors, rows: usableRows.map((r) => ({ source: r.source, property_slug: r.property_slug, checkout: r.checkout, page_identity_verified: true, document_evidence: r.document_evidence, canonical_property_name: r.canonical_property_name, checkin: r.checkin, room_basis: r.room_basis, room_basis_reason: r.room_basis_reason, primary_room_name: r.primary_room_name, primary_bed_hint: r.primary_bed_hint, primary_price_numeric: r.primary_price_numeric, classification: r.classification, availability_status: r.availability_status })) };
     competitorArtifactPath = resolve(REPORT_DIR, `${runId}.json`);
-    writeFileSync(competitorArtifactPath, `${JSON.stringify(result, null, 2)}\n`, "utf8");
+    const raw = JSON.stringify(result, null, 2) + "\n";
+    competitorArtifactDigest = criticalDigest(raw);
+    writeFileSync(competitorArtifactPath, raw, { encoding: "utf8", flag: "wx" });
+    console.log(`competitor_targets_selected=${selectedCompetitor.length}`);
+    console.log(`competitor_identity_or_read_rejected=${errors.length}`);
+    console.log(`competitor_preview_rows=${usableRows.length}`);
     console.log(`competitor_pages_collected=${rows.length}`);
     console.log(`competitor_confirmed=${s.confirmed} competitor_probable=${s.probable} competitor_unknown=${s.unknown} competitor_excluded=${s.excluded}`);
     console.log(`competitor_no_usable_room_price_excluded=${noUsableRoomPrice}`);
@@ -328,11 +373,11 @@ async function run(): Promise<void> {
   // Both append parts feed the final result: a failed or unappended part is a
   // partial failure, never "append_ready" (TD private #13 P1).
   const appendParts: Array<{ name: string; attempted: boolean; exitCode?: number | null; status?: string | null }> = [];
-  // Competitor append: reuse the EXISTING, unmodified append-plan script.
-  if (competitorRows.length > 0 && competitorArtifactPath !== "") {
+  // Competitor append: reuse the shared, gated append-plan script.
+  if (competitorArtifactPath !== "") {
     const spawnResult = spawnSync("npm", ["run", "plan:booking-market-recrawl-append"], {
       encoding: "utf8",
-      env: { ...process.env, ZMI_RECRAWL_APPEND_ARTIFACT: competitorArtifactPath, ZMI_APPEND_BOOKING_MARKET_RECRAWL: "1", ZMI_APPEND_CONFLICT_POLICY: "skip_conflicts_append_unique" }
+      env: { ...process.env, ZMI_RECRAWL_APPEND_ARTIFACT: competitorArtifactPath, ZMI_CRITICAL_PREVIEW_SHA256: competitorArtifactDigest, ZMI_APPEND_BOOKING_MARKET_RECRAWL: "1", ZMI_APPEND_CONFLICT_POLICY: "skip_conflicts_append_unique" }
     });
     console.log(`competitor_append_exit_code=${spawnResult.status}`);
     console.log(spawnResult.stdout ?? "");

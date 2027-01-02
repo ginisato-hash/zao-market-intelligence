@@ -22,7 +22,8 @@ import { HISTORY_CSV_HEADERS, type HistoryRow } from "../services/localHistorySc
 import { historyRowFromCsvRecord, parseCsv } from "../services/localHistoryAppendValidationPolicy";
 import { SOURCE_PHASE, STAY_SCOPE, type PreviewRow } from "../services/autoRunnerBookingPreview";
 import { checkoutForOneNight } from "../services/bookingRenderedDomProbe";
-import { canonicalizeName, isOwnProperty } from "../services/biWebDataExport";
+import { criticalSlugs } from "../services/pricingCriticalIdentity";
+import { isOwnProperty } from "../services/biWebDataExport";
 
 const HISTORY_DIR = ".data/history";
 const DB_PATH = ".data/zao-market-intelligence.sqlite";
@@ -46,7 +47,7 @@ function ts(): string {
 }
 function esc(v: string): string { return /[",\n]/u.test(v) ? `"${v.replace(/"/gu, '""')}"` : v; }
 
-interface RawObs { canonical_property_name: string; checkin: string; room_basis?: string | undefined; room_basis_reason?: string | undefined; primary_room_name?: string | undefined; primary_bed_hint?: string | undefined; primary_price_numeric: number | null; classification?: string | undefined; collected_at_jst: string; source_artifact: string; recrawl_batch_index: number }
+interface RawObs { boundSlug: string | null; canonical_property_name: string; checkin: string; room_basis?: string | undefined; room_basis_reason?: string | undefined; primary_room_name?: string | undefined; primary_bed_hint?: string | undefined; primary_price_numeric: number | null; classification?: string | undefined; collected_at_jst: string; source_artifact: string; recrawl_batch_index: number }
 
 function readPreviewArtifacts(): { obs: RawObs[]; artifacts: string[] } {
   const obs: RawObs[] = []; const artifacts: string[] = [];
@@ -63,10 +64,13 @@ function readPreviewArtifacts(): { obs: RawObs[]; artifacts: string[] } {
     paths = [];
   }
   for (const path of paths) {
-    const d = JSON.parse(readFileSync(path, "utf8")) as { generated_at_jst?: string; selected_batch_index?: number; rows?: Array<Record<string, unknown>> };
+    const raw = readFileSync(path, "utf8");
+    const bound = criticalSlugs(path, raw, process.env["ZMI_CRITICAL_PREVIEW_SHA256"], Number(process.env["ZMI_PRICING_CRITICAL_MAX_PAGES_PER_BATCH"] ?? "8") || 8);
+    const d = JSON.parse(raw) as { generated_at_jst?: string; selected_batch_index?: number; rows?: Array<Record<string, unknown>> };
     artifacts.push(path);
-    for (const r of d.rows ?? []) {
+    for (const [i, r] of (d.rows ?? []).entries()) {
       obs.push({
+        boundSlug: bound === null ? null : bound[i] ?? "",
         canonical_property_name: String(r["canonical_property_name"] ?? ""),
         checkin: String(r["checkin"] ?? ""),
         room_basis: r["room_basis"] === null || r["room_basis"] === undefined ? undefined : String(r["room_basis"]),
@@ -125,8 +129,8 @@ function toReconstructedPreviewRow(o: RawObs, slug: string): PreviewRow {
   return pr;
 }
 
-function readExistingRowHashById(): Map<string, string> {
-  const m = new Map<string, string>();
+function readExistingRowHashById(): Map<string, string | null> {
+  const m = new Map<string, string | null>();
   if (!existsSync(HISTORY_DIR)) return m;
   for (const f of readdirSync(HISTORY_DIR).filter((x) => /^zao_signals_.*\.csv$/u.test(x))) {
     const recs = parseCsv(readFileSync(join(HISTORY_DIR, f), "utf8"));
@@ -134,7 +138,10 @@ function readExistingRowHashById(): Map<string, string> {
     const header = recs[0]!;
     if (header.join(",") !== HISTORY_CSV_HEADERS.join(",")) continue;
     for (const rec of recs.slice(1)) {
-      try { const row = historyRowFromCsvRecord(rec); m.set(row.rowId, row.rowHash); } catch { /* skip unparseable */ }
+      try {
+        const row = historyRowFromCsvRecord(rec);
+        m.set(row.rowId, m.has(row.rowId) ? null : row.rowHash);
+      } catch { /* skip unparseable */ }
     }
   }
   return m;
@@ -149,7 +156,7 @@ function run(): void {
     ? "skip_conflicts_append_unique"
     : "fail_on_conflict";
   const { obs, artifacts } = readPreviewArtifacts();
-  const slugs = slugByName();
+  const slugs = obs.some(o => o.boundSlug === null) ? slugByName() : new Map<string, string>();
   const existing = readExistingRowHashById();
 
   let ownRows = 0, invalid = 0, schemaErrors = 0, dupSkipped = 0, dupConflicts = 0, implausiblePrice = 0;
@@ -161,7 +168,7 @@ function run(): void {
   for (const o of obs) {
     if (o.canonical_property_name === "" || !CHECKIN_RE.test(o.checkin)) { invalid += 1; continue; }
     if (isOwnProperty(o.canonical_property_name)) { ownRows += 1; continue; } // circularity guard
-    const slug = slugs.get(o.canonical_property_name) ?? "";
+    const slug = o.boundSlug ?? slugs.get(o.canonical_property_name) ?? "";
     if (slug === "") { invalid += 1; continue; }
     const rb = o.room_basis ?? "unknown_room_basis";
     const priced = o.primary_price_numeric !== null;
@@ -198,6 +205,7 @@ function run(): void {
 
     let dedup = "new";
     const prevHash = existing.get(hRow.rowId);
+    if (prevHash === null) { invalid += 1; continue; }
     if (prevHash !== undefined) {
       if (prevHash === hRow.rowHash) { dupSkipped += 1; dedup = "duplicate_skip"; }
       else { dupConflicts += 1; dedup = "duplicate_conflict"; }
@@ -267,8 +275,15 @@ function run(): void {
 
   if (!appendMode) { printPlan(); console.log(`decision=booking_market_recrawl_append_plan_only`); console.log(`plan_json=${planJson}`); console.log(`rows_preview_csv=${rowsPreviewCsv}`); return; }
 
+  // A history-only match cannot attest an active mirror. A required but
+  // unverified mirror still fails the append gate; this path never writes.
+  const allIdentical = obs.length > 0 && obs.length <= APPEND_MAX_ROWS && dupSkipped === obs.length &&
+    candidateTotal === obs.length && !invalid && !ownRows && !schemaErrors && !implausiblePrice && !dupConflicts && toAppend.length === 0;
+  if (allIdentical && process.env[TRUSTED_MIRROR_FLAG] !== "1") {
+    printPlan(); console.log("decision=booking_market_recrawl_append_noop_all_duplicates"); return;
+  }
+  if (allIdentical) console.log("mirror_verification=REQUIRED_NOT_VERIFIED");
   if (!appendAllowed) { printPlan(); console.log(`decision=booking_market_recrawl_append_blocked_gate_failed`); process.exitCode = 1; return; }
-  if (toAppend.length === 0) { printPlan(); console.log(`decision=booking_market_recrawl_append_noop_all_duplicates`); return; }
 
   // Gated atomic append (lock + backup + rollback are inside runRealAppend), run
   // inside the shared history-writer lock; the DB mirror (default OFF) can only
