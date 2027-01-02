@@ -8,7 +8,27 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { buildBookingRenderedDomUrl, checkoutForOneNight } from "../src/services/bookingRenderedDomProbe";
 import { todayJstIso } from "../src/services/priorityRecrawlTargets";
-import { CRITICAL_FORMAT, criticalDigest, criticalSelection, criticalSlugs, matchesCriticalPage, observeCriticalPage, verifiedCriticalPage } from "../src/services/pricingCriticalIdentity";
+import { CRITICAL_FORMAT, criticalDigest, criticalSelection, criticalSlugs, guardCriticalContext, matchesCriticalPage, observeCriticalPage, verifiedCriticalPage } from "../src/services/pricingCriticalIdentity";
+
+it("retains a late context denial or unplanned second tab until shutdown", async () => {
+  const browser = await chromium.launch({headless:true});
+  try {
+    for (const test of ["popup", "denied", "normal"]) {
+      const context = await browser.newContext({serviceWorkers:"block"});
+      await context.route("**/*", r => r.fulfill({status:test === "denied" ? 429 : 200, body:"ok"}));
+      const boundary = guardCriticalContext(context);
+      const first = await boundary.nextPage();
+      await first.goto("https://www.booking.com/fixture");
+      if (test === "popup") await (await context.newPage()).close();
+      await first.close();
+      if (test === "normal") await (await boundary.nextPage()).close();
+      else await expect(boundary.nextPage()).rejects.toThrow(test === "denied" ? "HTTP_429" : "UNEXPECTED_PAGE");
+      await context.close();
+      if (test === "normal") boundary.check();
+      else expect(() => boundary.check()).toThrow("CRITICAL_BOOKING_STOP");
+    }
+  } finally { await browser.close(); }
+}, 15000);
 
 const file = "pricing_critical_competitor_recrawl_20270102_133620.json";
 const day = "2027-01-02";
@@ -76,7 +96,7 @@ describe("priority competitor identity survives the child boundary", () => {
     const {property_slug:slug, checkin, canonical_property_name:canonicalPropertyName} = sample().rows[0]!;
     const url = buildBookingRenderedDomUrl({slug,checkin,canonicalPropertyName});
     try {
-      for (const mode of ["direct", "natural", "pending", "denied", "throttled", "wrong", "fetch403", "late429", "extra", "reload", "replace", "same-document"]) {
+      for (const mode of ["direct", "natural", "pending", "denied", "throttled", "wrong", "fetch403", "late429", "extra", "reload", "replace", "body-denial", "same-document"]) {
         const context = await browser.newContext({serviceWorkers:"block"});
         let served = 0;
         // In-memory response only. The 202 -> 200 progression is initiated by
@@ -87,7 +107,7 @@ describe("priority competitor identity survives the child boundary", () => {
             return route.abort();
           }
           served++;
-          const first202 = !["direct", "extra", "reload", "replace", "same-document"].includes(mode);
+          const first202 = !["direct", "extra", "reload", "replace", "body-denial", "same-document"].includes(mode);
           const status = served === 1 ? (first202 ? 202 : 200) : mode === "denied" ? 403 : mode === "throttled" ? 429 : 200;
           const transit = served === 1 && (first202 && mode !== "pending" || mode === "extra");
           const body = transit ? '<script>setTimeout(()=>location.replace(' +
@@ -108,6 +128,7 @@ describe("priority competitor identity survives the child boundary", () => {
           if (mode === "replace") await page.evaluate(() => {
             document.documentElement.replaceWith(document.documentElement.cloneNode(true));
           });
+          if (mode === "body-denial") await page.evaluate(() => { document.body.innerText = "Security Check: CAPTCHA"; });
           if (mode === "same-document") await page.evaluate(() => history.pushState({}, "", "#elsewhere"));
           const result = finish ? await finish(body) : null;
           if (mode === "direct" || mode === "natural") {
@@ -115,8 +136,8 @@ describe("priority competitor identity survives the child boundary", () => {
               initial_status:mode === "direct" ? 200 : 202, main_documents:mode === "direct" ? 1 : 2});
           } else expect(result, mode).toBeNull();
           expect(guard.reason,mode).toBe(["denied","fetch403"].includes(mode) ? "forbidden_403" :
-            ["throttled","late429"].includes(mode) ? "rate_limited_429" : null);
-          expect(served,mode).toBe(["direct","pending","replace","same-document"].includes(mode) ? 1 : 2);
+            ["throttled","late429"].includes(mode) ? "rate_limited_429" : mode === "body-denial" ? "captcha_or_login_wall" : null);
+          expect(served,mode).toBe(["direct","pending","replace","body-denial","same-document"].includes(mode) ? 1 : 2);
         } finally { await o.dispose(); await context.close(); guard.dispose(); }
       }
     } finally { await browser.close(); }

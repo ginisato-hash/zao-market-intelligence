@@ -31,7 +31,8 @@ it('binds a single visible notice to the hotel, screens restrictions on both sid
    render('','<p aria-invalid="true">!</p>'),render('','','<p data-testid="property-card">'+notice+'</p>'),
    render('','','<p style="opacity:0">'+notice+'</p>'),render('','','<p>'+notice.replace('15日','16日')+'</p>'),
    render().replace('大人2名','大人1名'),render('','<p>残り1室</p>'),
-   ...['当館は1名様専用です','1室あたり大人1名まで','1泊でのご利用は不可','お一人様専用','最大宿泊人数は１名',
+   ...['1名のみ','2泊のみ','宿泊は連続2泊に限ります','３人様だけ','一泊に限定','シングルユースのみ',
+    'ご利用は１人に限る','2名様のご宿泊に限り','2 nights only','1 guest only','当館は1名様専用です','1室あたり大人1名まで','1泊でのご利用は不可','お一人様専用','最大宿泊人数は１名',
     '２ 名 様 で の ご宿泊はできません','2名様でのご予約は不可','1名限定','3名様からのご利用','日帰り専用',
     'シングルユース限定','1泊のみのご宿泊はお断り','1泊の予約は受付不可','2名利用不可','大人1人まで',
     'Single occupancy only','Maximum occupancy: 1 adult', 'one-night stays are not permitted', 'min. 2 guests']

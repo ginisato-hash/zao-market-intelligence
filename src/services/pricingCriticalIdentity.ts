@@ -3,12 +3,49 @@ import { basename } from "node:path";
 import { buildPriorityCompetitorTargets, todayJstIso } from "./priorityRecrawlTargets";
 import { roundRobinByGroup, todaysSelectedTargets } from "./priorityRefreshTiers";
 import type { BookingUiBlockGuard } from "./bookingUiBlockGuard";
-import type { Page, Request, Response, Frame } from "playwright";
+import type { BrowserContext, Page, Request, Response, Frame } from "playwright";
 import { observeBookingCurrentDocument } from "./bookingCurrentDocument";
 import { bookingServedTuple } from "./bookingProductObservability";
 import { buildBookingRenderedDomUrl, checkoutForOneNight } from "./bookingRenderedDomProbe";
 
 export const CRITICAL_FORMAT = "pricing_critical_booking_identity_v2";
+
+// This collector owns a single context, with one scheduled page at a time.
+// Keep denials sticky across page teardown and between consecutive targets.
+export function guardCriticalContext(context: BrowserContext) {
+  let failure: string | null = null, opening = false, opened: Page | undefined;
+  const check = () => {
+    if (failure) throw new Error("CRITICAL_BOOKING_STOP_" + failure);
+  };
+  context.on("page", page => {
+    if (!opening || opened) failure ??= "UNEXPECTED_PAGE";
+    else opened = page;
+  });
+  context.on("response", response => {
+    const code = response.status();
+    if (code !== 403 && code !== 429) return;
+    try {
+      const host = new URL(response.url()).hostname.replace(/\.$/u, "");
+      if (host === "booking.com" || host.endsWith(".booking.com")) failure ??= "HTTP_" + code;
+    } catch { failure ??= "RESPONSE_UNVERIFIED"; }
+  });
+  context.on("serviceworker", () => { failure ??= "UNEXPECTED_WORKER"; });
+  return {
+    check,
+    async nextPage(): Promise<Page> {
+      check();
+      if (opening || context.pages().length || context.serviceWorkers().length) throw new Error("CRITICAL_CONTEXT_BUSY");
+      opening = true;
+      opened = undefined;
+      try {
+        const page = await context.newPage();
+        if (opened !== page || context.pages().length !== 1) failure ??= "UNEXPECTED_PAGE";
+        check();
+        return page;
+      } finally { opening = false; }
+    }
+  };
+}
 
 export function criticalDigest(raw: string): string {
   return createHash("sha256").update(raw).digest("hex");
@@ -101,6 +138,7 @@ export async function observeCriticalPage(page: Page, guard: BookingUiBlockGuard
       try { await proof.assertUnchanged(); } catch { await proof.dispose(); return null; }
       return async (bodyText: string): Promise<CriticalDocument | null> => {
         try {
+          if (!await guard.checkpoint()) return null;
           await proof.assertUnchanged();
           const tuple = bookingServedTuple(page.url(), slug, checkin, checkout);
           if (!same() || !matches(page.url()) || !tuple || !bodyText.trim()) return null;

@@ -52,7 +52,7 @@ import { classifyBlock, jitterDelayMs, sleep } from "../services/crawlThrottlePo
 import { buildPriorityCompetitorTargets, buildOwnPropertyTargets, todayJstIso, type RecrawlTarget } from "../services/priorityRecrawlTargets";
 import { isOwnPropertyName } from "../services/ownPropertyTargets";
 import { buildRefreshPlan, roundRobinByGroup, rotateWithinGroup, todaysSelectedTargets } from "../services/priorityRefreshTiers";
-import { CRITICAL_FORMAT, criticalDigest, observeCriticalPage, verifiedCriticalPage, type CriticalDocument } from "../services/pricingCriticalIdentity";
+import { CRITICAL_FORMAT, criticalDigest, guardCriticalContext, observeCriticalPage, verifiedCriticalPage, type CriticalDocument } from "../services/pricingCriticalIdentity";
 import { validatePrimaryPriceNumeric } from "../services/pricePlausibilityGuard";
 
 const HISTORY_DIR = ".data/history";
@@ -90,7 +90,9 @@ async function collectLive(cells: readonly RecrawlTarget[], debugRootPath: strin
   const rows: CapturedRow[] = [];
   const errors: LiveError[] = [];
   const browser = await chromium.launch({ headless: true });
-  const context = await browser.newContext({ userAgent: USER_AGENT, locale: "ja-JP" });
+  const context = await browser.newContext({ userAgent: USER_AGENT, locale: "ja-JP", serviceWorkers: "block" })
+    .catch(async e => { await browser.close(); throw e; });
+  const boundary = guardCriticalContext(context);
   let pageCount = 0;
   try {
     for (const cell of cells) {
@@ -103,7 +105,7 @@ async function collectLive(cells: readonly RecrawlTarget[], debugRootPath: strin
       const artifactDir = join(debugRootPath, `${cell.property_slug}_${cell.checkin}`);
       await mkdir(artifactDir, { recursive: true });
       const screenshotPath = join(artifactDir, "screenshot.png");
-      const page = await context.newPage();
+      const page = await boundary.nextPage();
       page.setDefaultTimeout(timeoutMs);
       const guard = new BookingUiBlockGuard(page);
       let responseUrl = "", afterUrl = "";
@@ -112,17 +114,21 @@ async function collectLive(cells: readonly RecrawlTarget[], debugRootPath: strin
       let loaded = false, httpStatus = 0, finalUrl = probeUrl, pageTitle = "", bodyText = "", error = "";
       try {
         if (cell.target_type === "competitor") observer = await observeCriticalPage(page, guard, target.slug, cell.checkin);
+        boundary.check();
         const response = await page.goto(probeUrl, { waitUntil: "domcontentloaded", timeout: timeoutMs });
         responseUrl = response?.url() ?? "";
         loaded = response !== null; httpStatus = response?.status() ?? 0;
         await page.waitForTimeout(5_000);
+        boundary.check();
         const finish = await observer?.bind(response);
         finalUrl = page.url();
+        await page.screenshot({ path: screenshotPath, fullPage: true }).catch(() => undefined);
+        boundary.check();
         pageTitle = await page.title().catch(() => "");
         bodyText = await page.locator("body").innerText({ timeout: 8_000 }).catch(() => "");
-        await page.screenshot({ path: screenshotPath, fullPage: true }).catch(() => undefined);
         afterUrl = page.url();
         if (finish) document = await finish(bodyText);
+        else await guard.requireClear();
       } catch (caught) {
         error = cell.target_type === "competitor" ? "CRITICAL_READ_FAILED" : caught instanceof Error ? caught.message : String(caught);
         finalUrl = page.url() || probeUrl;
@@ -131,13 +137,14 @@ async function collectLive(cells: readonly RecrawlTarget[], debugRootPath: strin
         await page.close().catch(() => { error = "CRITICAL_PAGE_CLOSE_FAILED"; });
         guard.dispose();
       }
+      boundary.check();
       if (error !== "") errors.push({ property: cell.canonical_property_name, checkin: cell.checkin, error });
       const signals = analyzeBookingRenderedDomSignals({ target, checkin: cell.checkin, checkout, loaded, httpStatus: document?.current_status || httpStatus, finalUrl, pageTitle, bodyText, error });
       const domRow: BookingRenderedDomRow = buildBookingRenderedDomRow({ target, checkin: cell.checkin, checkout, probeUrl, signals, debugArtifactPath: artifactDir });
       const block = guard.reason ?? classifyBlock(httpStatus, `${pageTitle}\n${bodyText}\n${error}`);
       // Any Booking denial (including subresources and late responses) ends
       // this invocation before the next page, own batch or append.
-      if (block !== null || guard.hardStop || signals.captchaOrSecurityDetected ||
+      if (block !== null || guard.hardStop || !guard.stateVerified || signals.captchaOrSecurityDetected ||
           domRow.classification === "booking_rendered_login_required" || !page.isClosed()) {
         throw new Error("CRITICAL_BOOKING_STOP_" + (block ?? (!page.isClosed() ? "PAGE_OPEN" : "SECURITY")));
       }
@@ -153,7 +160,10 @@ async function collectLive(cells: readonly RecrawlTarget[], debugRootPath: strin
       else if (!error) errors.push({ property: cell.canonical_property_name, checkin: cell.checkin, error: "CRITICAL_UNVERIFIED_PAGE" });
       await writeFile(join(artifactDir, "probe_url_sanitized.txt"), sanitizeBookingUrl(probeUrl), "utf8");
     }
-  } finally { await context.close().catch(() => undefined); await browser.close().catch(() => undefined); }
+  } finally {
+    try { await context.close(); } finally { await browser.close(); }
+  }
+  boundary.check();
   return { rows, errors };
 }
 

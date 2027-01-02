@@ -22,6 +22,8 @@ const contraindication=[
  // The query terms themselves (2 guests / 1 room / 1 night) are not
  // restrictions. Reject a limit on party size or length of stay, including
  // compact notices with no explicit "minimum" or "occupancy" header.
+ /(?:[0-9一二三四五六七八九十]+(?:(?:人|名)様?|連?泊)|お一人様?|ひとり|シングルユース|日帰り)(?:での|で|の)?(?:ご?(?:利用|宿泊|予約|滞在))?(?:のみ|だけ|に限|に限定|限り|専用|限定)/u,
+ /(?:(?:[0-9]+|one|two|three|four)[-‐]?(?:night|guest|person|adult)s?|singleoccupancy)(?:stays?|bookings?|reservations?)?only/iu,
  /(?:[0-9一二三四五六七八九十]+(?:人|名)様?|お一人様?|ひとり|シングルユース|日帰り)(?:での|で|の|に|からの|までの)?(?:ご?(?:利用|予約|宿泊)(?:は|が|を)?)?(?:専用|限定|のみ(?:可|です|とな)|まで|迄|から|以上|以下|以外|不可|できません|出来ません|お断り|受け付けて|承れません|いただけません)|(?:[0-9一二三四五六七八九十]+(?:人|名)様?)からの(?:ご?利用|予約)|(?:最大(?:宿泊)?人数|定員|最低利用人数|最少人数|[1一]室(?:あたり|当たり))(?:は|が|:)?(?:大人)?[0-9一二三四五六七八九十]+(?:名|人)/u,
  /[0-9一二三四五六七八九十]+(?:連)?泊(?:のみ|だけ)?(?:での|で|の|は|が)?(?:ご?(?:利用|宿泊|予約|滞在)(?:は|が|を)?)?(?:受付)?(?:不可|禁止|制限|できません|出来ません|お断り|お受け|承れません|対象外|いただけません)/u,
  /single(?:use|occupancy)only|(?:maximum|minimum|max|min)\.?(?:room)?(?:occupancy|guests?)?[:=]?(?:of)?[0-9]+(?:people|guests?|adults?|persons?)|(?:one|1)[-‐]?night(?:stays?|bookings?)?(?:are|is)?(?:not(?:allowed|permitted|available)|unavailable)|restrictedto[0-9]+(?:guests?|adults?)/iu,
