@@ -14,6 +14,10 @@ async function run(mode:string='normal'){
  let html=productFactsFixtureHtml(mode==='member'?'member':'normal').replace("aria-label='2027年1月15日(金) — 2027年1月16日(土)'",'').replace('>Dates</button>','><span data-testid="date-display-field-start">1月15日(金)</span> — <span data-testid="date-display-field-end">1月16日(土)</span></button>');
  if(mode==='modern')html=html.replace("class='hprt-table-cell-price'","class='new-price'").replace("class='prco-wrapper'","data-testid='price-and-discounted-price'");
  if(mode.startsWith('rule:'))html=html.replace("class='hprt-table-cell-conditions'>","class='hprt-table-cell-conditions'>"+mode.slice(5)+" ");
+ if(mode.startsWith('dialog:'))html=html.replace('返金不可。宿泊料金の','返金不可。'+mode.slice(7)+'。宿泊料金の');
+ if(mode.startsWith('price:'))html=html.replace('1泊 大人2名','1泊 大人2名 '+mode.slice(6));
+ if(mode==='longOccupancy')html=html.replace('人数: 2','人数: 2 '+'備'.repeat(163)+' 1名利用限定');
+ if(mode==='longConditions')html=html.replace("class='hprt-table-cell-conditions'>","class='hprt-table-cell-conditions'>"+"説".repeat(1605)+" 最低2泊 ");
  if(mode==='rowAdult')html=html.replace('人数: 2','大人1名');
  if(mode==='rowCount')html=html.replace('人数: 2','利用人数: 1');
  if(mode==='rowOnly')html=html.replace("class='hprt-table-cell-conditions'>","class='hprt-table-cell-conditions'>大人1名利用限定 ");
@@ -58,6 +62,17 @@ it.each(['modern','normal','noRole','mixedOptions','member','wrongYear'])('binds
   expect(directionalBookingReceipt(copy,20000,cell.roomName)).toBeNull();
  }
  if(mode==='normal'){
+  const role=cap.cells[0]!;
+  for(const limit of ['1人に限る','1名様に限ります','3名利用に限定','お一人様に限る','3名様限り','1人だけ']){
+   const restricted=sealBookingRateCellCapture({...cap,cells:[{...role,policyText:'ご利用は'+limit}]});
+   expect(directionalBookingReceipt(restricted,20000,role.roomName),limit).toBeNull();
+  }
+  for(const limit of ['2名に限る','2人利用限定','2名様のみ']){
+   const two=sealBookingRateCellCapture({...cap,cells:[{...role,policyText:'ご利用は'+limit}]});
+   expect(directionalBookingReceipt(two,20000,role.roomName),limit).not.toBeNull();
+  }
+  const restricted=sealBookingRateCellCapture({...cap,cells:[{...role,priceRoleText:role.priceRoleText+' 2名利用不可'}]});
+  expect(directionalBookingReceipt(restricted,20000,role.roomName)).toBeNull();
   const cell=cap.cells[0]!,copy=sealBookingRateCellCapture({...cap,cells:[{...cell,policyText:cell.policyText+' No meals are included'}]});
   expect(directionalBookingReceipt(copy,20000,cell.roomName)).not.toBeNull();
   expect(directionalBookingReceipt(copy,20000,cell.roomName,cell.roomName+' '+cell.roomName)).toBeNull();
@@ -123,6 +138,30 @@ it.each(['2連泊限定','連泊限定','1泊不可','１泊での宿泊はで�
 it('does not mistake a maximum or a discount for a mandatory minimum stay',async()=>{
  const x=await run('rule:最大3泊まで。2泊以上なら割引');
  expect(x.derived[0]?.reasons).not.toContain('SELECTED_NIGHT_COUNT_CONFLICT');
+});
+it.each(['dialog:最低2泊','dialog:1名利用限定','dialog:大人1名のみ','dialog:連泊専用','dialog:3名様以上限定',
+ 'dialog:2名利用不可','dialog:1名まで','dialog:Minimum stay: 2 nights','longOccupancy','longConditions',
+ 'price:1名利用限定','price:Minimum stay 2 nights','dialog:子供1名まで添い寝無料。最低2泊',
+ 'dialog:入湯税は大人1名1泊につき150円。1名利用限定'])('rejects a restriction visible only in a policy dialog or beyond a saved excerpt (%s)',async mode=>{
+ const {cap,derived,external}=await run(mode);
+ expect(external).toBe(1);
+ expect(cap.cells).toHaveLength(1);
+ const c=cap.cells[0]!;
+ if(mode.startsWith('dialog:'))expect(c.policyText).toContain(mode.slice(7));
+ if(mode.startsWith('price:'))expect(c.priceText).toContain(mode.slice(6));
+ expect(c.occupancyText.length).toBeLessThanOrEqual(160);
+ expect(c.conditionsText.length).toBeLessThanOrEqual(1600);
+ expect(derived[0]?.tupleAndProductBound).toBe(false);
+ expect(directionalBookingReceipt(cap,20000,c.roomName)).toBeNull();
+});
+it('keeps a two-person rate when the policy only mentions a maximum, discount or cancellation charge',async()=>{
+ const {cap}=await run('dialog:最大3泊まで。2泊以上なら割引。キャンセル料は2泊分');
+ expect(directionalBookingReceipt(cap,20000,cap.cells[0]?.roomName)).not.toBeNull();
+});
+it.each(['子供1名まで添い寝無料','入湯税は大人1名1泊につき150円'])('keeps an ancillary policy separate from the booked party (%s)',async term=>{
+ const {cap}=await run('dialog:'+term);
+ expect(cap.cells[0]?.policyText).toContain(term);
+ expect(directionalBookingReceipt(cap,20000,cap.cells[0]?.roomName)).not.toBeNull();
 });
 it.each(['rowAdult','rowCount','rowOnly','rowMinimum'])('rejects selected row conflicts despite a valid search header (%s)',async mode=>{
  const x=await run(mode);
