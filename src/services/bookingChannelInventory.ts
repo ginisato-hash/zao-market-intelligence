@@ -43,7 +43,35 @@ const contraindication=[
 export function excludesBookingPair(value:string){
  const label=value.normalize('NFKC').replace(/[\u200b-\u200f\u2060\ufeff]/gu,'')
   .replace(/(?<=[\d一二三四五六七八九十])\s+(?=[\d一二三四五六七八九十])/gu,'。');
- const s=label.replace(/\s/gu,'');
+ // Only supply the omitted guest unit in an explicit party field.
+ // Keep the operator and its polarity for the shared checks below.
+ const raw=label.replace(/\s/gu,'');
+ // The selected party has no children. A labelled child count is a
+ // separate dimension, not an adult limit or a child-policy sentence.
+ let compact='',cursor=0;
+ for(const field of raw.matchAll(/(?:お?子(?:供|ども|様|さま)|幼児|乳児)(?:の?人数|の?数)(?:[:=]|は)/gu)){
+  const start=field.index!+field[0].length;
+  const zero=/^(?:0|零|ゼロ)(?:(?:人|名)様?)?(?=$|[、。・,;|/()](?!\d)|大人|お?子|幼児|乳児|部屋数|客室数)/u.exec(raw.slice(start));
+  if(!zero)return true;
+  compact+=raw.slice(cursor,field.index)+'。';
+  cursor=start+zero[0].length;
+ }
+ compact+=raw.slice(cursor);
+ const countField=/人数(?:[:=]|は(?=[大\d一二三四五六七八九十]))(?:大人)?/gu;
+ const valueOfCount=/^(?:\d{1,4}|[一二三四五六七八九十]{1,4})(?:(?:(?:名|人)様?|persons?|adults?|guests?|people|pax)?(?:[-~〜–—−]|から)(?:\d{1,4}|[一二三四五六七八九十]{1,4}))?(?![\d一二三四五六七八九十])/iu;
+ let s='',offset=0;
+ for(const field of compact.matchAll(countField)){
+  const start=field.index!+field[0].length,token=valueOfCount.exec(compact.slice(start));
+  if(!token)return true;
+  const end=start+token[0].length;
+  const unit=/^(?:persons?|adults?|guests?|people|pax)(?![a-z])/iu.exec(compact.slice(end));
+  const next=end+(unit?.[0].length??0);
+  if(/^(?:[-~〜–—−a-z]|[.,、・／/+&]\d)/iu.test(compact.slice(next)))return true;
+  s+=compact.slice(offset,start)+token[0].replace(/persons?|adults?|guests?|people|pax/iu,'名');
+  if(unit||!/^(?:人(?!数)|名)/u.test(compact.slice(end)))s+='名';
+  offset=next;
+ }
+ s+=compact.slice(offset);
  // Only the ordering against two matters. Multi-character kanji counts exceed two.
  const compare=(v:string)=>/^\d+$/u.test(v)?Math.sign(Number(v)-2):v==='一'?-1:v==='二'?0:1;
  const denied=/^(?:の?(?:場合|方|お客様|お客さま)|での|で|の)?(?:は|が|を|も)?[、,:]?(?:ご?(?:宿泊|予約|利用|滞在|受付)(?:は|を|が|も)?[、,:]?)?(?:不可|禁止|できません|出来ません|お断り|受付不可|お受け(?:できません|しておりません)|承れません|いただけません|対象外)/u;
@@ -53,6 +81,7 @@ export function excludesBookingPair(value:string){
  for(const m of s.matchAll(ranges)){
   const includesPair=compare(m[1]!)<=0&&compare(m[2]!)>=0;
   const rest=s.slice(m.index!+m[0].length);
+  if(/^(?:未満|以上|以下|を超える|以外)/u.test(rest))return true;
   if(denied.test(rest)?includesPair:!includesPair&&!discount.test(rest))return true;
  }
  // Never re-interpret the upper endpoint as a separate exact party limit.
@@ -70,24 +99,11 @@ export function excludesBookingPair(value:string){
   if(discount.test(rest))continue;
   if(!inside&&(minimum||maximum))return true;
   const prefix=text.slice(0,m.index).slice(-24);
-  if(order>0&&/(?:最低|最少|最小|少なくとも)(?:(?:利用|宿泊|催行|予約)?人数)?(?:は|:)?(?:大人)?$/u.test(prefix))return true;
-  if(order<0&&/(?:定員|最大(?:(?:宿泊|利用|収容)?人数)?|上限(?:人数)?|宿泊可能人数)(?:が|は|:)?(?:大人)?$/u.test(prefix))return true;
+  if(!op&&order!==0&&/人数(?:[:=]|は)(?:大人)?$/u.test(prefix)&&
+    !/(?:最大|上限|最小|最低|最少|定員|少なくとも)(?:宿泊|利用|収容|催行|予約)?人数(?:[:=]|は)(?:大人)?$/u.test(prefix))return true;
+  if(order>0&&/(?:最低|最少|最小|少なくとも)(?:(?:利用|宿泊|催行|予約)?人数)?(?:は|[:=])?(?:大人)?$/u.test(prefix))return true;
+  if(order<0&&/(?:(?:定員|最大|上限)(?:(?:宿泊|利用|収容)?人数)?|宿泊可能人数)(?:が|は|[:=])?(?:大人)?$/u.test(prefix))return true;
   if(!op&&order!==0&&/^(?:用(?:プラン|の料金|客室|です)|(?:での|の|で)?(?:ご?(?:利用|宿泊|予約)(?:時|の場合)?)?(?:の)?(?:料金|価格|金額)|(?:ご?利用|宿泊)時|分|(?:あたり|当たり))/u.test(rest))return true;
- }
- // A labelled range may omit the unit on both endpoints. Apply the
- // same denial predicate as for ranges with an explicit guest unit.
- for(const m of text.matchAll(/人数:(?:大人)?(\d{1,4}|[一二三四五六七八九十]{1,4})(?:(?:[-~〜–—−]|から)(\d{1,4}|[一二三四五六七八九十]{1,4}))?(?![\d一二三四五六七八九十])/gu)){
-  const lo=compare(m[1]!),hi=m[2]?compare(m[2]):lo;
-  const rest=text.slice(m.index!+m[0].length);
-  if(denied.test(rest)){
-   if(lo<=0&&hi>=0)return true;
-   continue;
-  }
-  if(discount.test(rest))continue;
-  const before=text.slice(0,m.index);
-  if(!m[2]&&/(?:最大|上限|最小|最低|最少|定員)(?:宿泊|利用|収容|催行)?$/u.test(before)){
-   if(/(?:最小|最低|最少)(?:宿泊|利用|催行)?$/u.test(before)?lo>0:lo<0)return true;
-  }else if(lo>0||hi<0)return true;
  }
  if(/シングルユース|single[- ]?occupancyonly|(?:price|rate)per(?:person|guest|adult)|(?:1|one)(?:guest|person|adult)only/iu.test(text))return true;
  if(/(?:minimum|min\.?|atleast)(?:occupancy|partysize|guests?)?(?:of|:|is)?(?:[3-9]|\d{2,}|three|four)(?:guests?|people|adults?|persons?)|(?:(?:maximum|max\.?)(?:occupancy|partysize)|sleeps)(?:of|:|is)?(?:1(?!\d)|one)|(?:maximum|max\.?)(?:of|:|is)?(?:1|one)(?:guest|person|adult)/iu.test(text))return true;

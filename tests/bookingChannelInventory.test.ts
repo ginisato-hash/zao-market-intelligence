@@ -1,5 +1,5 @@
 import {it,expect} from 'vitest';
-import {parseBookingChannelZero} from '../src/services/bookingChannelInventory';
+import {excludesBookingPair,parseBookingChannelZero} from '../src/services/bookingChannelInventory';
 import {renderHistoryCsv} from '../src/services/localHistorySchemaDesign';
 import {buildProposedHistoryRow} from '../src/services/bookingPreviewAppendProposal';
 import {parseCsvTable,toSoldOutFlag} from '../src/services/historyToDbSyncDryRun';
@@ -20,6 +20,28 @@ it('does not convert sales, occupancy restrictions or incompatible rate units in
   'このプランは販売停止中','この日は販売対象外','このプランは申込期限切れ','宿泊条件に一致しません','Booking closed'])
   expect(parsed(notice+' '+restriction),restriction).toBeNull();
  expect(parsed(notice+' 正しい人数は2名です')).not.toBeNull();
+});
+it('does not use a mismatched adult or child field as evidence that the requested pair sold out',()=>{
+ for(const text of ['人数：3 guests','利用人数：1 person','人数：大人2 子供人数：1','子ども人数：不明','お子様人数：2名','幼児人数：０～１','人数：2 guests以下は宿泊不可','人数：2 guests未満限定','人数：3 adults','人数：2 children','人数：3 people','子供の人数：1名','人数：2 子供人数：0.5','子供人数：0名は受付不可','人数：3 adults～4 adults','人数：2人以上4人以下は宿泊不可'])
+  expect(parsed(notice+' '+text),text).toBeNull();
+ for(const text of ['人数：2 guests','利用人数：2 persons','最大人数：4 guests','人数：大人2 子供人数：0','子供人数：0名','お子様の人数：０人','幼児人数：0'])
+  expect(parsed(notice+' '+text),text).not.toBeNull();
+});
+it('compares the requested pair against both sides of an explicit guest limit with or without a unit',()=>{
+ for(let n=1;n<=5;n++){
+  const allowed:Record<string,boolean>={'以上':2>=n,'未満':2<n,'以下':2<=n,'まで':2<=n,'以外':n!==2,
+   'に満たない':n>2,'より多い':2>n,'より少ない':2<n,'を超える':2>n,'':2===n};
+  for(const [op,inside] of Object.entries(allowed))for(const unit of ['','名']){
+   const prefix='人数：'+n+unit+op;
+   expect(excludesBookingPair(prefix+'は宿泊不可'),prefix).toBe(inside);
+   expect(excludesBookingPair(prefix+'限定'),prefix).toBe(!inside);
+  }
+  for(let hi=n;hi<=5;hi++)for(const sep of ['～','〜','−','-','から'])for(const [a,b] of [['',''],['','人'],['名','名'],['名','']] as const){
+   const prefix='利用人数：'+n+a+sep+hi+b,inside=n<=2&&2<=hi;
+   expect(excludesBookingPair(prefix+'は宿泊不可'),prefix).toBe(inside);
+   expect(excludesBookingPair(prefix+'限定'),prefix).toBe(!inside);
+  }
+ }
 });
 it('keeps a dated roomless notice with no price and no hotel-wide claim',()=>{
  expect(parsed()).toMatchObject({scope:'OTA_SEARCH_ONLY',physicalInventory:null,reason:'NOT_OFFERED_ON_CHANNEL'});

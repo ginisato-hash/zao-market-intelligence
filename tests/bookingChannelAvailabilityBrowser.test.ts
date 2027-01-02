@@ -27,7 +27,7 @@ it('binds a single visible notice to the hotel, screens restrictions on both sid
   const fullWidth=notice.replaceAll('(','（').replaceAll(')','）').replace('〜','～');
   await page.setContent(render().replace(notice,fullWidth));
   expect(await readBookingChannelZero(page,stay)).toMatchObject({scope:'OTA_SEARCH_ONLY',physicalInventory:null});
-  for(const invalid of ['当館の休業日です','人数：3〜4','宿泊人数: 3 - 5','人数：1〜2は宿泊不可','宿泊人数：大人１～４の場合はご利用いただけません','人数：二は宿泊対象外']){
+  for(const invalid of ['当館の休業日です','人数：3〜4','宿泊人数: 3 - 5','人数：1〜2は宿泊不可','宿泊人数：大人１～４の場合はご利用いただけません','人数：二は宿泊対象外','人数：2以下は宿泊不可','人数：3 guests','利用人数：1 person','人数：大人2 子供人数：1','子ども人数：不明','お子様人数：2名','幼児人数：０～１','人数：2 guests以下は宿泊不可','人数：2 guests未満限定','人数：3 adults','人数：2 children','人数：3 people','子供の人数：1名','人数：2 子供人数：0.5','子供人数：0名は受付不可','人数：3 adults～4 adults','人数：2人以上4人以下は宿泊不可','人数=２以上のご利用はお断り','利用人数は3未満の宿泊は不可','人数:一より多い場合は宿泊禁止','人数:二～四名以下は宿泊不可','人数：要確認','人数：１〜','利用人数：不明','宿泊人数:大人3','人数:2,3','人数：２以外限定']){
    await page.setContent(render('',invalid).replace(notice,fullWidth));
    expect(await readBookingChannelZero(page,stay),invalid).toBeNull();
   }
