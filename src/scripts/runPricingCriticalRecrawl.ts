@@ -47,11 +47,12 @@ import { runRealAppend } from "../services/localHistoryRealAppend";
 import { combineAppendOutcomes, TRUSTED_MIRROR_FLAG, trustedAppendAndMirror, type TrustedAppendResult } from "../services/freshHistoryToDbSync";
 import { HISTORY_CSV_HEADERS, type HistoryRow } from "../services/localHistorySchemaDesign";
 import { historyRowFromCsvRecord, parseCsv } from "../services/localHistoryAppendValidationPolicy";
-import { backoffDelayMs, classifyBlock, jitterDelayMs, shouldEarlyStop, sleep } from "../services/crawlThrottlePolicy";
+import { BookingUiBlockGuard } from "../services/bookingUiBlockGuard";
+import { classifyBlock, jitterDelayMs, sleep } from "../services/crawlThrottlePolicy";
 import { buildPriorityCompetitorTargets, buildOwnPropertyTargets, todayJstIso, type RecrawlTarget } from "../services/priorityRecrawlTargets";
 import { isOwnPropertyName } from "../services/ownPropertyTargets";
 import { buildRefreshPlan, roundRobinByGroup, rotateWithinGroup, todaysSelectedTargets } from "../services/priorityRefreshTiers";
-import { CRITICAL_FORMAT, criticalDigest, verifiedCriticalPage } from "../services/pricingCriticalIdentity";
+import { CRITICAL_FORMAT, criticalDigest, observeCriticalPage, verifiedCriticalPage, type CriticalDocument } from "../services/pricingCriticalIdentity";
 import { validatePrimaryPriceNumeric } from "../services/pricePlausibilityGuard";
 
 const HISTORY_DIR = ".data/history";
@@ -82,14 +83,15 @@ function bookingOnly(targets: readonly RecrawlTarget[]): RecrawlTarget[] {
   return targets.filter((t) => t.source === "booking");
 }
 
+type CapturedRow = PreviewRow & { document_evidence?: CriticalDocument };
 interface LiveError { property: string; checkin: string; error: string }
 
-async function collectLive(cells: readonly RecrawlTarget[], debugRootPath: string, collectedAtJst: string, timeoutMs: number): Promise<{ rows: PreviewRow[]; errors: LiveError[] }> {
-  const rows: PreviewRow[] = [];
+async function collectLive(cells: readonly RecrawlTarget[], debugRootPath: string, collectedAtJst: string, timeoutMs: number): Promise<{ rows: CapturedRow[]; errors: LiveError[] }> {
+  const rows: CapturedRow[] = [];
   const errors: LiveError[] = [];
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ userAgent: USER_AGENT, locale: "ja-JP" });
-  let consecutiveBlocks = 0, backoffAttempt = 0, pageCount = 0;
+  let pageCount = 0;
   try {
     for (const cell of cells) {
       if (pageCount >= MAX_PAGES_PER_BATCH) break;
@@ -103,34 +105,53 @@ async function collectLive(cells: readonly RecrawlTarget[], debugRootPath: strin
       const screenshotPath = join(artifactDir, "screenshot.png");
       const page = await context.newPage();
       page.setDefaultTimeout(timeoutMs);
-      let responseUrl = "", afterUrl = "", navigations = 0;
-      page.on("framenavigated", frame => { if (frame === page.mainFrame()) navigations += 1; });
+      const guard = new BookingUiBlockGuard(page);
+      let responseUrl = "", afterUrl = "";
+      let observer: Awaited<ReturnType<typeof observeCriticalPage>> | undefined;
+      let document: CriticalDocument | null = null;
       let loaded = false, httpStatus = 0, finalUrl = probeUrl, pageTitle = "", bodyText = "", error = "";
       try {
+        if (cell.target_type === "competitor") observer = await observeCriticalPage(page, guard, target.slug, cell.checkin);
         const response = await page.goto(probeUrl, { waitUntil: "domcontentloaded", timeout: timeoutMs });
         responseUrl = response?.url() ?? "";
         loaded = response !== null; httpStatus = response?.status() ?? 0;
         await page.waitForTimeout(5_000);
+        const finish = await observer?.bind(response);
         finalUrl = page.url();
         pageTitle = await page.title().catch(() => "");
         bodyText = await page.locator("body").innerText({ timeout: 8_000 }).catch(() => "");
         await page.screenshot({ path: screenshotPath, fullPage: true }).catch(() => undefined);
         afterUrl = page.url();
-      } catch (caught) { error = caught instanceof Error ? caught.message : String(caught); finalUrl = page.url() || probeUrl; }
-      finally { await page.close().catch(() => undefined); }
+        if (finish) document = await finish(bodyText);
+      } catch (caught) {
+        error = cell.target_type === "competitor" ? "CRITICAL_READ_FAILED" : caught instanceof Error ? caught.message : String(caught);
+        finalUrl = page.url() || probeUrl;
+      } finally {
+        await observer?.dispose().catch(() => { error = "CRITICAL_OBSERVER_CLOSE_FAILED"; });
+        await page.close().catch(() => { error = "CRITICAL_PAGE_CLOSE_FAILED"; });
+        guard.dispose();
+      }
       if (error !== "") errors.push({ property: cell.canonical_property_name, checkin: cell.checkin, error });
-      const signals = analyzeBookingRenderedDomSignals({ target, checkin: cell.checkin, checkout, loaded, httpStatus, finalUrl, pageTitle, bodyText, error });
+      const signals = analyzeBookingRenderedDomSignals({ target, checkin: cell.checkin, checkout, loaded, httpStatus: document?.current_status || httpStatus, finalUrl, pageTitle, bodyText, error });
       const domRow: BookingRenderedDomRow = buildBookingRenderedDomRow({ target, checkin: cell.checkin, checkout, probeUrl, signals, debugArtifactPath: artifactDir });
-      const block = classifyBlock(httpStatus, `${pageTitle}\n${bodyText}\n${error}`);
+      const block = guard.reason ?? classifyBlock(httpStatus, `${pageTitle}\n${bodyText}\n${error}`);
+      // Any Booking denial (including subresources and late responses) ends
+      // this invocation before the next page, own batch or append.
+      if (block !== null || guard.hardStop || signals.captchaOrSecurityDetected ||
+          domRow.classification === "booking_rendered_login_required" || !page.isClosed()) {
+        throw new Error("CRITICAL_BOOKING_STOP_" + (block ?? (!page.isClosed() ? "PAGE_OPEN" : "SECURITY")));
+      }
       const pageBound = cell.target_type !== "competitor" || verifiedCriticalPage({
-        blocked: block !== null || signals.captchaOrSecurityDetected || signals.notFoundDetected, httpStatus,
-        navigations, responseUrl, beforeUrl: finalUrl, afterUrl, slug: target.slug, checkin: cell.checkin, error, bodyText
+        blocked: signals.notFoundDetected, httpStatus,
+        document, responseUrl, beforeUrl: finalUrl, afterUrl, slug: target.slug, checkin: cell.checkin, error, bodyText
       });
-      if (pageBound) rows.push(toPreviewRow(domRow, { screenshotPath, debugPath: artifactDir, collectedAtJst }));
+      if (pageBound) {
+        const preview: CapturedRow = toPreviewRow(domRow, { screenshotPath, debugPath: artifactDir, collectedAtJst });
+        if (document) preview.document_evidence = document;
+        rows.push(preview);
+      }
       else if (!error) errors.push({ property: cell.canonical_property_name, checkin: cell.checkin, error: "CRITICAL_UNVERIFIED_PAGE" });
       await writeFile(join(artifactDir, "probe_url_sanitized.txt"), sanitizeBookingUrl(probeUrl), "utf8");
-      if (block !== null) { consecutiveBlocks += 1; await sleep(backoffDelayMs(backoffAttempt)); backoffAttempt += 1; if (shouldEarlyStop(consecutiveBlocks)) break; }
-      else { consecutiveBlocks = 0; backoffAttempt = 0; }
     }
   } finally { await context.close().catch(() => undefined); await browser.close().catch(() => undefined); }
   return { rows, errors };
@@ -309,7 +330,7 @@ async function run(): Promise<void> {
     const runId = `pricing_critical_competitor_recrawl_${ts()}`;
     const usableRows = rows.filter((r) => !isNoUsableRoomPrice(r));
     const noUsableRoomPrice = rows.length - usableRows.length;
-    const result = { format: CRITICAL_FORMAT, generated_at_jst: collectedAtJst, selection_model: "stateless_tiered_date_sla", live_collection_executed: true, errors, rows: usableRows.map((r) => ({ source: r.source, property_slug: r.property_slug, checkout: r.checkout, page_identity_verified: true, canonical_property_name: r.canonical_property_name, checkin: r.checkin, room_basis: r.room_basis, room_basis_reason: r.room_basis_reason, primary_room_name: r.primary_room_name, primary_bed_hint: r.primary_bed_hint, primary_price_numeric: r.primary_price_numeric, classification: r.classification, availability_status: r.availability_status })) };
+    const result = { format: CRITICAL_FORMAT, generated_at_jst: collectedAtJst, selection_model: "stateless_tiered_date_sla", live_collection_executed: true, errors, rows: usableRows.map((r) => ({ source: r.source, property_slug: r.property_slug, checkout: r.checkout, page_identity_verified: true, document_evidence: r.document_evidence, canonical_property_name: r.canonical_property_name, checkin: r.checkin, room_basis: r.room_basis, room_basis_reason: r.room_basis_reason, primary_room_name: r.primary_room_name, primary_bed_hint: r.primary_bed_hint, primary_price_numeric: r.primary_price_numeric, classification: r.classification, availability_status: r.availability_status })) };
     competitorArtifactPath = resolve(REPORT_DIR, `${runId}.json`);
     const raw = JSON.stringify(result, null, 2) + "\n";
     competitorArtifactDigest = criticalDigest(raw);

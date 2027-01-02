@@ -1,5 +1,6 @@
 import { marketPropertyGroup } from './marketPropertyGroups';
-import { channelPressure } from './bookingMarketSupply';
+import { isOwnPropertyName } from './ownPropertyTargets';
+import { channelPressure, supplyOperatingGroup } from './bookingMarketSupply';
 import { digest, instant } from './marketRowPriceQuality';
 import {
     canonicalListingRowSetSha256, inspectListingPair, listingPropertyAliases, type ListingAnalysisPolicy, type ListingAttempt,
@@ -127,8 +128,11 @@ export function analyzeZaoBroadMarketIndex(input: Input) {
                 existing.rows.push(row);
                 continue;
             }
+            if (identity.source === 'booking' && identity.propertyIds.some(isOwnPropertyName)) continue;
+            // Keep physical IDs stable while removing the same correlated
+            // operating group in both price and channel-supply sensitivity.
             const operatingGroups = new Set(identity.propertyIds.flatMap(alias =>
-                marketPropertyGroup(identity.source, alias).groupKey ?? []));
+                (identity.source === 'booking' ? supplyOperatingGroup(alias) : marketPropertyGroup(identity.source,alias).groupKey) ?? []));
             if (operatingGroups.size > 1) throw Error('ZAO_BROAD_INDEX_AMBIGUOUS_OPERATING_GROUP');
             const groupKey = [...operatingGroups][0] ?? null;
             const group = { rows: [row], aliases: identity.propertyIds, date: raw.checkin!,
