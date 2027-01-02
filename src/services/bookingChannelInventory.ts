@@ -41,33 +41,68 @@ const contraindication=[
 // Match only the adjacent words, so a cancellation or a discount for a
 // different party does not become a prohibition on the selected stay.
 export function excludesBookingPair(value:string){
- const s=value.normalize('NFKC').replace(/[\u200b-\u200f\u2060\ufeff]/gu,'')
-  .replace(/(?<=[\d一二三四五六七八九十])\s+(?=[\d一二三四五六七八九十])/gu,'。').replace(/\s/gu,'');
+ const label=value.normalize('NFKC').replace(/[\u200b-\u200f\u2060\ufeff]/gu,'')
+  .replace(/(?<=[\d一二三四五六七八九十])\s+(?=[\d一二三四五六七八九十])/gu,'。');
+ const s=label.replace(/\s/gu,'');
  // Only the ordering against two matters. Multi-character kanji counts exceed two.
  const compare=(v:string)=>/^\d+$/u.test(v)?Math.sign(Number(v)-2):v==='一'?-1:v==='二'?0:1;
  const denied=/^(?:の?(?:場合|方|お客様|お客さま)|での|で|の)?(?:は|が|を|も)?[、,:]?(?:ご?(?:宿泊|予約|利用|滞在|受付)(?:は|を|が|も)?[、,:]?)?(?:不可|禁止|できません|出来ません|お断り|受付不可|お受け(?:できません|しておりません)|承れません|いただけません|対象外)/u;
  const limited=/^(?:の?(?:場合|方|お客様)|での|で|の)?(?:ご?(?:宿泊|予約|利用|滞在))?(?:に限|限り|限定|だけ|のみ|専用)/u;
- const ranges=/(?<![\d一二三四五六七八九十])(\d{1,4}|[一二三四五六七八九十]{1,4})(?:(?:名|人)様?)?(?:[-~〜–—]|から)(\d{1,4}|[一二三四五六七八九十]{1,4})(?:(?:名|人)様?(?:まで)?|guests?|persons?|adults?)/giu;
+ const discount=/^(?:の|は|が|で|なら|の場合は?|でのご?(?:利用|宿泊|予約)で)?(?:\d{1,3}%)?(?:割引|オフ|お得)/u;
+ const ranges=/(?<![\d一二三四五六七八九十])(\d{1,4}|[一二三四五六七八九十]{1,4})(?:(?:名|人)様?)?(?:[-~〜–—−]|から)(\d{1,4}|[一二三四五六七八九十]{1,4})(?:(?:名|人)様?(?:まで)?|guests?|persons?|adults?)/giu;
  for(const m of s.matchAll(ranges)){
   const includesPair=compare(m[1]!)<=0&&compare(m[2]!)>=0;
   const rest=s.slice(m.index!+m[0].length);
-  const discount=/^(?:の|は|が|で|なら|の場合は?|でのご?(?:利用|宿泊|予約)で)(?:\d{1,3}%)?(?:割引|オフ|お得)/u.test(rest);
-  if(denied.test(rest)?includesPair:!includesPair&&!discount)return true;
+  if(denied.test(rest)?includesPair:!includesPair&&!discount.test(rest))return true;
  }
+ // Never re-interpret the upper endpoint as a separate exact party limit.
  const text=s.replace(ranges,'。');
- const bounds=/(?<![\d一二三四五六七八九十])(\d{1,4}|[一二三四五六七八九十]{1,4})(?:人|名)様?(未満|に満たない|に満たず|より少ない|以上|から|以下|まで|迄|以外|を超える|より多い)?/gu;
+ const bounds=/(?<![\d一二三四五六七八九十])(\d{1,4}|[一二三四五六七八九十]{1,4})(?:人|名)様?(未満|に満たない|に満たず|より少ない|以上|から|以下|まで|迄|以外|を超える|より多い|より)?/gu;
  for(const m of text.matchAll(bounds)){
   const order=compare(m[1]!),op=m[2],rest=text.slice(m.index!+m[0].length);
+  const minimum=op==='以上'||op==='から'||op==='より';
+  const maximum=op==='以下'||op==='まで'||op==='迄';
   const inside=op==='未満'||op==='に満たない'||op==='に満たず'||op==='より少ない'?order>0:
-   op==='以上'||op==='から'?order<=0:op==='以下'||op==='まで'||op==='迄'?order>=0:op==='以外'?order!==0:
+   minimum?order<=0:maximum?order>=0:op==='以外'?order!==0:
    op==='を超える'||op==='より多い'?order<0:order===0;
-  if(inside?denied.test(rest):limited.test(rest))return true;
+  if(denied.test(rest)){if(inside)return true;continue;}
+  if(!inside&&limited.test(rest))return true;
+  if(discount.test(rest))continue;
+  if(!inside&&(minimum||maximum))return true;
+  const prefix=text.slice(0,m.index).slice(-24);
+  if(order>0&&/(?:最低|最少|最小|少なくとも)(?:(?:利用|宿泊|催行|予約)?人数)?(?:は|:)?(?:大人)?$/u.test(prefix))return true;
+  if(order<0&&/(?:定員|最大(?:(?:宿泊|利用|収容)?人数)?|上限(?:人数)?|宿泊可能人数)(?:が|は|:)?(?:大人)?$/u.test(prefix))return true;
+  if(!op&&order!==0&&/^(?:用(?:プラン|の料金|客室|です)|(?:での|の|で)?(?:ご?(?:利用|宿泊|予約)(?:時|の場合)?)?(?:の)?(?:料金|価格|金額)|(?:ご?利用|宿泊)時|分|(?:あたり|当たり))/u.test(rest))return true;
  }
- if(/(?:定員|最大(?:(?:宿泊|利用|収容)?人数)?|上限(?:人数)?)(?:が|は|:)?[1一](?:人|名)|(?:最低|最少)(?:利用|宿泊)?人数(?:は|:)?(?:[3-9三四五六七八九十]|\d{2,})(?:名|人)/u.test(text))return true;
- if(/(?:min\.?|minimum)(?:occupancy|partysize)?(?:of|:|is)?(?:[3-9]|\d{2,}|three|four)(?:guests?|people|adults?|persons?)|(?:max\.?|maximum)(?:occupancy|partysize)?(?:of|:|is)?(?:1|one)(?:guest|person|adult)/iu.test(text))return true;
+ // A labelled range may omit the unit on both endpoints.
+ for(const m of text.matchAll(/人数:(\d{1,4}|[一二三四五六七八九十]{1,4})(?:(?:[-~〜–—−]|から)(\d{1,4}|[一二三四五六七八九十]{1,4}))?(?!\d)/gu)){
+  const lo=compare(m[1]!),hi=m[2]?compare(m[2]):lo;
+  const before=text.slice(0,m.index);
+  if(!m[2]&&/(?:最大|上限|最小|最低|最少|定員)(?:宿泊|利用|収容|催行)?$/u.test(before)){
+   if(/(?:最小|最低|最少)(?:宿泊|利用|催行)?$/u.test(before)?lo>0:lo<0)return true;
+  }else if(lo>0||hi<0)return true;
+ }
+ if(/シングルユース|single[- ]?occupancyonly|(?:price|rate)per(?:person|guest|adult)|(?:1|one)(?:guest|person|adult)only/iu.test(text))return true;
+ if(/(?:minimum|min\.?|atleast)(?:occupancy|partysize|guests?)?(?:of|:|is)?(?:[3-9]|\d{2,}|three|four)(?:guests?|people|adults?|persons?)|(?:(?:maximum|max\.?)(?:occupancy|partysize)|sleeps)(?:of|:|is)?(?:1(?!\d)|one)|(?:maximum|max\.?)(?:of|:|is)?(?:1|one)(?:guest|person|adult)/iu.test(text))return true;
+ if(/(?:for|pricefor|ratefor)(?:one|three|four|1|[3-9]|\d{2,})(?:persons?|people|guests?|adults?)/iu.test(text))return true;
  return /(?:fewerthan|lessthan|under)(?:[3-9]|\d{2,}|three|four)(?:guests?|adults?|persons?|people)(?:are|is)?not(?:allowed|accepted|permitted)|(?<!\d)(?:[3-9]|\d{2,}|three|four)(?:guests?|people|adults?|persons?)minimum/iu.test(text);
 }
-const restricted=(v:string)=>{const s=compact(v);return excludesBookingPair(v)||contraindication.some(pattern=>pattern.test(s));};
+// A closed offer or an incompatible search does not establish market scarcity.
+// Ignore only the clause about an ancillary service, keeping adjacent text.
+export function bookingSalesRestricted(value:string,selectedRate=true){
+ const s=value.normalize('NFKC').replace(/[\u200b-\u200f\u2060\ufeff]/gu,'')
+  .replace(/(?<=\d)\s+(?=\d)/gu,'。').replace(/\s/gu,'')
+  .replace(/(?:レストラン|売店|駐車場|大浴場|貸切風呂)(?:の|は|が)?(?:定休日|休業日?|予約不可)|(?:無料)?キャンセル(?:の)?受付(?:は)?終了|(?:休業日|定休日)(?:なし|はありません)|(?:販売停止|休館|休業)中?ではありません/gu,'。')
+  // Party-specific denials are checked by excludesBookingPair. Only
+  // remove that exact predicate, never a following independent closure.
+  .replace(/(?:\d{1,4}|[一二三四五六七八九十]{1,4})(?:人|名)様?(?:以下|以上|未満|まで|以外)?(?:の|での|で)?(?:は|が)?ご?予約(?:は|が)?(?:不可|できません|出来ません|承れません)/gu,'。');
+ const closed=/休[館業]|閉館|定休日|売り?止め|(?:販売|(?:ご)?予約|受付|申込)(?:の?受付)?(?:は|が|を|の|が既に)?(?:休止|停止|終了|中止|売り?切れ|締め?切|不可|対象外|開始前|期間外|期限切れ|できません|出来ません|承れません|受け付けていません)|(?:検索|宿泊|利用)条件(?:が|を|に)(?:一致しません|合いません|満たしません)/u;
+ const unavailable=/売り?切れ|満室|(?:空き|空室|空き部屋|空き客室)(?:は|が)?(?:ありません|なし|ございません)|予約受付前|予約終了/iu;
+ const english=/temporarilyclosed|closedfor(?:reservations?|bookings?|arrival|departure)|(?:sales?|bookings?|reservations?)(?:are|is)?(?:closed|suspended)|soldout|noavailability|(?:room|rate|property|offer)(?:is)?(?:unavailable|nolongeravailable|notavailable)/iu;
+ const zero=/(?:在庫|残り|残室|空室|空き(?:客室|部屋)|予約可能な客室)(?:数)?(?:は|が|:|=)?(?:0+(?!\d)|ゼロ|零|なし|無し)|(?<![0-9])0+rooms?(?:left|available)/iu;
+ return closed.test(s)||english.test(s)||unavailable.test(s)||(selectedRate&&zero.test(s));
+}
+const restricted=(v:string)=>{const s=compact(v);return excludesBookingPair(v)||bookingSalesRestricted(clean(v).replace(noticePattern,'。'),false)||contraindication.some(pattern=>pattern.test(s));};
 const screening='AVAILABILITY_ADJACENT_ALERTS_V1' as const;
 // Positive inventory counters can be the only evidence of a simultaneous
 // offer when the selectable rate table has not yet appeared.

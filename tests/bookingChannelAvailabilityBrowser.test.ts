@@ -24,6 +24,13 @@ it('binds a single visible notice to the hotel, screens restrictions on both sid
   const first=await readBookingChannelZero(page,stay);
   expect(first).toMatchObject({scope:'OTA_SEARCH_ONLY',physicalInventory:null,review:{kind:'AVAILABILITY_ADJACENT_ALERTS_V1',alertCount:0}});
   expect(await readBookingChannelZero(page,stay)).toEqual(first);
+  const fullWidth=notice.replaceAll('(','（').replaceAll(')','）').replace('〜','～');
+  await page.setContent(render().replace(notice,fullWidth));
+  expect(await readBookingChannelZero(page,stay)).toMatchObject({scope:'OTA_SEARCH_ONLY',physicalInventory:null});
+  for(const invalid of ['当館の休業日です','人数：3〜4','宿泊人数: 3 - 5']){
+   await page.setContent(render('',invalid).replace(notice,fullWidth));
+   expect(await readBookingChannelZero(page,stay),invalid).toBeNull();
+  }
   const typed=(time:string,title:string)=>render().replace('1月15日(金) — 1月16日(土)',
    '<span data-testid="date-display-field-start" title="'+title+'"><time datetime="'+time+'">1月15日(金)</time></span> — <span data-testid="date-display-field-end">1月16日(土)</span>');
   await page.setContent(typed('2027-01-15','2027年1月15日(金)'));

@@ -14,6 +14,13 @@ const party='大人2名・子供0名・1部屋',label='1月23日(土) — 1月24
 function parsed(text=notice,dates=label,who=party){
  return parseBookingChannelZero(text,dates,who,{propertySlug:'example',checkin,checkout},digest('tuple'));
 }
+it('does not convert sales, occupancy restrictions or incompatible rate units into inventory pressure',()=>{
+ for(const restriction of ['最低三名様','3名様よりご予約を承ります','最大利用人数は大人一人','1名利用時の料金',
+  '一人当たり','Price per guest','for 3 guests','当館の休業日です','冬季休業','この料金は予約受付終了',
+  'このプランは販売停止中','この日は販売対象外','このプランは申込期限切れ','宿泊条件に一致しません','Booking closed'])
+  expect(parsed(notice+' '+restriction),restriction).toBeNull();
+ expect(parsed(notice+' 正しい人数は2名です')).not.toBeNull();
+});
 it('keeps a dated roomless notice with no price and no hotel-wide claim',()=>{
  expect(parsed()).toMatchObject({scope:'OTA_SEARCH_ONLY',physicalInventory:null,reason:'NOT_OFFERED_ON_CHANNEL'});
  expect(parsed(notice,'日付を選択 '+label,'宿泊人数の変更 '+party)).toEqual({...parsed(),dateLabel:'日付を選択 '+label});

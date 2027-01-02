@@ -7,7 +7,7 @@ import {BOOKING_ADOPTION_V2,BOOKING_ADOPTION_V2_DIGEST,bookingOpaqueRateId,booki
 import type { Page } from 'playwright';
 import { BookingUiBlockGuard } from './bookingUiBlockGuard';
 import type {StopLoadedFetches} from './bookingInitialLoadBarrier';
-import {excludesBookingPair,readBookingChannelZero,type ChannelZero} from './bookingChannelInventory';
+import {excludesBookingPair,bookingSalesRestricted,readBookingChannelZero,type ChannelZero} from './bookingChannelInventory';
 import type { BlockReason } from './crawlThrottlePolicy';
 import { createHash } from 'node:crypto';
 import { scrubExcerpt,canonicalJson,K27_T04_REFERENCE } from './marketEvidenceSidecar';
@@ -49,31 +49,8 @@ function partyPolicyText(policy:string){
   .replace(/(?:子供|子ども|お子様)\s*1名まで(?:は)?\s*添い寝(?:が|は)?無料/gu,' ')
   .replace(/入湯税(?:は|:)?\s*大人\s*1名\s*1泊(?:につき|あたり|当たり)\s*\d{1,4}\s*円/gu,' ');
 }
-// A limitation can occur only in the policy dialog, after the visible price.
-function restrictedParty(value:string){
- if(excludesBookingPair(value))return true;
- // Keep the last digit of a price separate from the following party count.
- const text=value.normalize('NFKC').replace(/[\u200b-\u200f\u2060\ufeff]/gu,'')
-   .replace(/(?<=[\d一二三四五六七八九十])\s+(?=[\d一二三四五六七八九十])/gu,'。').replace(/\s/gu,'');
- const min=/(?:最低|最少|少なくとも)(?:宿泊人数|利用人数)?(?:は|:)?(?:[3-9]|\d{2,})(?:名|人)|(?<!\d)(?:[3-9]|\d{2,})(?:名|人)様?(?:以上|から)(?!で(?:割引|お得))/u;
- const single=/(?<!\d)1(?:名|人)様?(?:まで|以下|迄)|(?<!\d)2(?:名|人)様?(?:での|の|で)?(?:ご?(?:利用|宿泊|予約))?(?:は|が)?(?:不可|禁止|できません|お断り|受付不可)/u;
- const english=/(?:minimum(?:occupancy|guests?)|atleast)(?:of|:)?(?:[3-9]|\d{2,})(?:guests?|people|adults?)|(?:1|one)(?:guest|person|adult)only/iu;
- // A bare party limit in the selected rate is independent of room capacity.
- for(const m of text.matchAll(/(?<![\d一二三四五六七八九十])(\d+|[一二三四五六七八九十]+)(?:名|人)様?(?:での|で|の)?(?:ご?(?:利用|宿泊|予約|滞在))?(?:に限|限り|限定|だけ|のみ|専用)/gu)){
-  if(m[1]!=='二'&&Number(m[1])!==2)return true;
- }
- return min.test(text)||single.test(text)||english.test(text);
-}
 function rowPartyConflict(...texts:string[]){
- const labels=texts.map(v=>v.normalize('NFKC').replace(/[\u200b-\u200f\u2060\ufeff]/gu,''));
- if(labels.some(bookingSelectedQuotePartyConflict)||labels.some(restrictedParty))return true;
- for(const label of labels){
-  for(const m of label.matchAll(/(?:^|[・。,\s])(?:ご?利用|宿泊|予約)?人数\s*[:：]\s*(\d+)|(\d+)\s*(?:名|人)様?\s*(?:様?での|で|の)?(?:ご?利用|ご?宿泊|ご?予約)?(?:限定|のみ|専用)/gu)){
-   if(Number(m[1]??m[2])!==2)return true;
-  }
-  if(/お?一人(?:様)?(?:での|で|の)?(?:ご?利用|ご?宿泊)?(?:限定|のみ|専用)|シングルユース|single[- ]occupancy\s+only/iu.test(label))return true;
- }
- return false;
+ return texts.some(v=>bookingSelectedQuotePartyConflict(v.normalize('NFKC').replace(/[\u200b-\u200f\u2060\ufeff]/gu,''))||excludesBookingPair(v));
 }
 type SelectedTerms=Pick<BookingRateCell,'conditionsText'|'occupancyText'|'priceText'|'priceRoleText'|'policyText'>;
 function selectedTermProblems(cell:SelectedTerms){
@@ -84,6 +61,7 @@ function selectedTermProblems(cell:SelectedTerms){
  const prices=[cell.priceText,cell.priceRoleText??''];
  const reasons:string[]=[];
  const quote=prices.join(' ');
+ if([...labels,...prices].some(value=>bookingSalesRestricted(value)))reasons.push('SELECTED_OFFER_NOT_AVAILABLE');
  if(bookingQuoteHasNightConflict(quote)||[...labels,...prices].some(rowStayConflict))reasons.push('SELECTED_NIGHT_COUNT_CONFLICT');
  if(bookingSelectedQuotePartyConflict(quote)||rowPartyConflict(cell.occupancyText,cell.conditionsText,
     partyPolicyText(cell.policyText??''),...prices))reasons.push('SELECTED_QUOTE_PARTY_CONFLICT');

@@ -69,6 +69,9 @@ it.each(['modern','normal','noRole','mixedOptions','member','wrongYear'])('binds
     '2名様未満限定','3～4名でのご利用','三名から四名まで',
     '3名に満たない場合はご利用いただけません','fewer than 3 guests are not allowed','3 guests minimum',
     '3名様未満の場合は、ご宿泊いただけません','最大1名','定員一人','最少利用人数は三名','minimum of 3 guests',
+    '最低三名様','3名様よりご予約を承ります','最大宿泊人数：大人1名','最少催行人数3名','一人用プラン',
+    '3名利用時の料金','お一人様あたりのご宿泊料','料金は１名分','Price per guest','for 3 guests',
+    '当館の休業日です','このプランは販売停止中','予約受付終了','この日は販売対象外','Sold out','残室数：０室','在庫ゼロ','人数：3〜4','宿泊人数: 3 - 5',
     '1〜4名のご予約はできません']){
    const restricted=sealBookingRateCellCapture({...cap,cells:[{...role,policyText:'ご利用は'+limit}]});
    expect(directionalBookingReceipt(restricted,20000,role.roomName),limit).toBeNull();
@@ -76,6 +79,8 @@ it.each(['modern','normal','noRole','mixedOptions','member','wrongYear'])('binds
   for(const limit of ['2名に限る','2人利用限定','2名様のみ',
     '2名様未満は宿泊不可','3名未満の割引はありません','3名様未満でも宿泊可',
     '3～4名様は予約不可','3～4名様なら割引','3～4名で10%オフ','2～3名様でのご利用',
+    '２～４名限定','二名〜四名様のみ','3名様より割引あり','最大宿泊人数：大人4名','2名様よりご予約を承ります',
+    '無料キャンセル受付終了','駐車場の予約不可','レストランの定休日','休業日なし','2名利用時の料金','残室数10室','人数：2〜4','最大利用人数：4',
     '1～3名でのご利用','2名～4名','定員4名',
     '2名様以下でのご宿泊','1人のご利用はできません','fewer than 2 guests are not allowed']){
    const two=sealBookingRateCellCapture({...cap,cells:[{...role,policyText:'ご利用は'+limit}]});
