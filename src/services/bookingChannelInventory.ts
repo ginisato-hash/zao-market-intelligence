@@ -74,9 +74,16 @@ export function excludesBookingPair(value:string){
   if(order<0&&/(?:定員|最大(?:(?:宿泊|利用|収容)?人数)?|上限(?:人数)?|宿泊可能人数)(?:が|は|:)?(?:大人)?$/u.test(prefix))return true;
   if(!op&&order!==0&&/^(?:用(?:プラン|の料金|客室|です)|(?:での|の|で)?(?:ご?(?:利用|宿泊|予約)(?:時|の場合)?)?(?:の)?(?:料金|価格|金額)|(?:ご?利用|宿泊)時|分|(?:あたり|当たり))/u.test(rest))return true;
  }
- // A labelled range may omit the unit on both endpoints.
- for(const m of text.matchAll(/人数:(\d{1,4}|[一二三四五六七八九十]{1,4})(?:(?:[-~〜–—−]|から)(\d{1,4}|[一二三四五六七八九十]{1,4}))?(?!\d)/gu)){
+ // A labelled range may omit the unit on both endpoints. Apply the
+ // same denial predicate as for ranges with an explicit guest unit.
+ for(const m of text.matchAll(/人数:(?:大人)?(\d{1,4}|[一二三四五六七八九十]{1,4})(?:(?:[-~〜–—−]|から)(\d{1,4}|[一二三四五六七八九十]{1,4}))?(?![\d一二三四五六七八九十])/gu)){
   const lo=compare(m[1]!),hi=m[2]?compare(m[2]):lo;
+  const rest=text.slice(m.index!+m[0].length);
+  if(denied.test(rest)){
+   if(lo<=0&&hi>=0)return true;
+   continue;
+  }
+  if(discount.test(rest))continue;
   const before=text.slice(0,m.index);
   if(!m[2]&&/(?:最大|上限|最小|最低|最少|定員)(?:宿泊|利用|収容|催行)?$/u.test(before)){
    if(/(?:最小|最低|最少)(?:宿泊|利用|催行)?$/u.test(before)?lo>0:lo<0)return true;
