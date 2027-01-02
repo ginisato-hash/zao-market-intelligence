@@ -19,6 +19,7 @@ const noticePattern=new RegExp('現在当サイトでは、\\s*('+day+'\\s*[〜~
 // indicate scarcity. Strip presentation padding, including zero-width spaces.
 const compact=(v:string)=>clean(v).replace(/[\s\u200b-\u200f\u2060\ufeff]/gu,'');
 const contraindication=[
+ /(?:最低|最短)(?:でも|で|は|ご利用は)?(?:[0-9一二三四五六七八九十]+連?泊)|(?:販売|予約|受付|宿泊)(?:対象)?期間外|(?:予約|販売|受付)(?:が|を|は)?(?:始まっていません|しておりません|いたしておりません|を行っておりません|できません|できない|承れません|承っておりません)|(?:ご利用|ご宿泊|お泊まり|ご予約)(?:を|は|が)?(?:いただけません|頂けません|承れません|承ることができません)|(?:予約|販売)(?:の)?受付(?:は|が|を)?(?:終了|開始前|休止|停止|しておりません)/u,
  /連泊(?:限定|のみ|が必要|以上|プラン)|最低(?:宿泊|泊数|滞在|[0-9一二三四五六七八九十]+連?泊)|(?:[0-9一二三四五六七八九十]+泊)(?:以上|から|限定|が必要|より)|最短(?:滞在|宿泊|\d+泊)|\d+連泊|(?:宿泊|滞在|連泊|宿泊日)数(?:を変更|の制限|が短)/u,
  /(?:チェック(?:イン|アウト)|到着|出発)(?:は|が|の)?(?:不可|制限|でき|出来)|(?:チェックイン|入館|到着)(?:時刻|時間)(?:を過ぎ|が過ぎ)/u,
  /売り?止[めま]?|販売(?:を|の|が)?(?:休止|停止|終了|中止|開始前|制限|一時|準備|していません)|未発売|未販売|発売前|(?:販売|予約|受付|ご予約)(?:の)?開始(?:予定|日|まで)|(?:予約|販売)(?:の|受付|の受付)?(?:を|が|は)?(?:受け付けていません|受け付けておりません|一時|停止|休止|中止|受付前|開始前|終了|締切|締め切)|受付(?:を|が|は)?(?:停止|終了|中止|休止|開始前)|休館|閉館|臨時休業|休業中/u,
@@ -28,7 +29,18 @@ const contraindication=[
 ];
 const restricted=(v:string)=>{const s=compact(v);return contraindication.some(pattern=>pattern.test(s));};
 const screening='AVAILABILITY_ADJACENT_ALERTS_V1' as const;
-const offers=(v:string)=>/空室(?:が)?(?:あり|有り)(?!ません|得ません)|残(?:り|室)(?:わずか|あと|[1-9]\d*室)|あと[1-9]\d*室|(?:今すぐ|この(?:部屋|客室)を)予約|[1-9]\d*室(?:空いて|ご予約可能|予約可能)|予約可能な(?:お部屋|客室)|残り僅か|残りわずか|only[1-9]\d*(?:rooms?|left)|rooms?available/iu.test(compact(v));
+const offers=(v:string)=>/(?:空室|空き(?:部屋)?)(?:が|は|:)?(?:(?:あり|有り)(?!ません|得ません)|[1-9]\d*(?:室|部屋))|残(?:り|室)(?:は|が|:)?(?:わずか|僅か|あと|[1-9]\d*)|あと[1-9]\d*(?:室|部屋)|(?:今すぐ|この(?:部屋|客室)を)予約|[1-9]\d*(?:室|部屋)(?:空いて|ご?予約可能)|予約可能な(?:お部屋|客室)|only[1-9]\d*(?:rooms?|left)|rooms?available/iu.test(compact(v));
+
+// A search narrowed to one room or rate cannot establish availability across
+// this OTA. Accept the query constructed by buildBookingRenderedDomUrl only.
+function zeroTuple(url:string,stay:Stay){
+ const tuple=bookingServedTuple(url,stay.propertySlug,stay.checkin,stay.checkout);
+ if(!tuple)return null;
+ const u=new URL(url),langs=u.searchParams.getAll('lang');
+ if(u.origin!=='https://www.booking.com'||u.username||u.password||u.hash||
+    langs.length>1||langs.some(v=>v!=='ja')||u.searchParams.size!==6+langs.length)return null;
+ return tuple;
+}
 
 // No hotel-wide inference. Only the dated, property-scoped availability notice
 // counts. Generic "unavailable", an empty table or an individual sold-out plan
@@ -44,7 +56,7 @@ export function parseBookingChannelZero(text:string,dateLabel:string,party:strin
   scope:'OTA_SEARCH_ONLY',physicalInventory:null,reason:'NOT_OFFERED_ON_CHANNEL'};
 }
 export async function readBookingChannelZero(page:Page,stay:Stay):Promise<ChannelZero|null>{
- const tuple=bookingServedTuple(page.url(),stay.propertySlug,stay.checkin,stay.checkout);
+ const startUrl=page.url(),tuple=zeroTuple(startUrl,stay);
  if(!tuple||!usesFreshAnonymousBookingContext(page)||await page.locator('#hprt-table tr[data-block-id]').count())return null;
  // Locate the actual hotel's availability section. Never inspect a different
  // hotel's status in recommendation cards, or infer a result from no rows.
@@ -86,7 +98,7 @@ export async function readBookingChannelZero(page:Page,stay:Stay):Promise<Channe
  },undefined,{timeout:1500});
  if(!visible||[visible.scope,visible.adjacent,visible.panel,...visible.alerts].some(restricted))return null;
  const {content:body,scope,panel,alerts}=visible;
- if([scope,panel,...alerts].some(offers))return null;
+ if([scope,visible.adjacent,panel,...alerts].some(offers))return null;
  const dates=page.getByTestId('searchbox-dates-container').filter({visible:true});
  const parties=page.getByRole('button',{name:/宿泊人数と部屋数|宿泊人数の変更/u}).or(page.getByTestId('occupancy-config')).filter({visible:true});
  const read=async(el:typeof dates)=>{
@@ -105,7 +117,7 @@ export async function readBookingChannelZero(page:Page,stay:Stay):Promise<Channe
  if(!ds.length||!ps.length||ps.some(p=>!bookingVisiblePartyV2(partyText(p.text))||
     p.aria&&!['宿泊人数の変更','宿泊人数と部屋数'].includes(p.aria)&&!bookingVisiblePartyV2(partyText(p.aria))))return null;
  const z=parseBookingChannelZero(body,ds[0]!.text,ps[0]!.text,stay,tuple);
- if(!z||ds.some(d=>!parseBookingChannelZero(body,d.text,z.party,stay,tuple)||
+ if(!z||page.url()!==startUrl||ds.some(d=>!parseBookingChannelZero(body,d.text,z.party,stay,tuple)||
     d.aria&&!['日付を選択','日付','Dates'].includes(d.aria)&&!parseBookingChannelZero(body,d.aria,z.party,stay,tuple)))return null;
  const scopeSha256=createHash('sha256').update(canonicalJson({scope:clean(scope),alerts:alerts.map(clean),adjacent:clean(visible.adjacent),panel:clean(panel)})).digest('hex');
  return {...z,review:{kind:screening,scopeSha256,alertCount:alerts.length}};

@@ -119,20 +119,23 @@ export function observeBookingInitialLoad(page:Page,ownedContext?:BrowserContext
    drain={pendingAtStart:initial.size,pendingAtEnd:initial.size,waitedMs:0,remainingAtStartMs:Math.max(0,Math.floor(end-start))};
    // Keep the original navigation deadline even when the initial cohort
    // has turned over. A terminal is always a real requestfinished/failed.
-   let attempted=false;
+   // A preflight can race the last response. Recheck readiness in the
+   // original navigation budget, without reissuing a stop or a site request.
+   let checks=0,nextCheck=0,stopIssued=false;
    while(pending.size&&performance.now()<end){
     if(disposed||unverified||page.isClosed()||!isClear()){unverified=true;throw Error('INITIAL_DRAIN_INTERRUPTED');}
     const now=performance.now();
-    if(!attempted&&ownedContext&&stopLoaded&&end-now<=3500&&end-now>=1000&&pending.size<=32){
+    if(!stopIssued&&checks<3&&now>=nextCheck&&ownedContext&&stopLoaded&&end-now<=3500&&end-now>=1000&&pending.size<=32){
      const original=new Map([...pending.keys()].map(r=>[r,'P']));
      const ready=()=>!disposed&&!unverified&&!page.isClosed()&&isClear()&&performance.now()<end&&
        pending.size===original.size&&[...pending].every(([r,at])=>original.has(r)&&now-at>=10000&&
         r.method()==='POST'&&r.resourceType()==='fetch'&&!r.isNavigationRequest()&&r.frame()===page.mainFrame());
      if(ready()){
-      attempted=true;
+      checks++;nextCheck=now+500;
       try{
        const protocol=await stopLoaded(original.size,()=>{
-        if(!ready())return false;
+        if(stopIssued||!ready())return false;
+        stopIssued=true;
         tail={requests:original,protocol:()=>''};
         return true;
        },end);

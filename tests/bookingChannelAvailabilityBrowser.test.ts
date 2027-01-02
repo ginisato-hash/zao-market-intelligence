@@ -30,9 +30,19 @@ it('binds a single visible notice to the hotel, screens restrictions on both sid
    render('','<p>空室あり</p>'),render('','<p>2泊以上の予約限定</p>'),render('','<select name="nr_rooms_1"><option>1</option></select>'),
    render('','<p aria-invalid="true">!</p>'),render('','','<p data-testid="property-card">'+notice+'</p>'),
    render('','','<p style="opacity:0">'+notice+'</p>'),render('','','<p>'+notice.replace('15日','16日')+'</p>'),
-   render().replace('大人2名','大人1名'),render('','<p>残り1室</p>')];
+   render().replace('大人2名','大人1名'),render('','<p>残り1室</p>'),
+   ...['残り1室','残り １ 部屋','残室：1','空室が1室あります','空きがあと2部屋','空室は残り１部屋です',
+    '最低でも２泊','現在販売しておりません','当日のご予約は承れません','販売期間外です','まだ受付が始まっていません',
+    'ご予約を受け付けておりません','ご利用人数ではご宿泊いただけません'].map(s=>render('<p>'+s+'</p>'))];
   for(const [i,html] of variants.entries()){
    await page.setContent(html);expect(await readBookingChannelZero(page,stay),'denial '+i).toBeNull();
+  }
+  await page.setContent(render());
+  for(const extra of ['&lang=ja','&lang=ja&nflt=room','&room1=A','&ADULTS=1','&checkout_month=2',
+    '&group_adults=2','&lang=ja&lang=en','&something=unknown','#filter=single']){
+   await page.evaluate(u=>history.replaceState({},'',u),url+extra);
+   const value=await readBookingChannelZero(page,stay);
+   if(extra==='&lang=ja')expect(value).toEqual(first);else expect(value,extra).toBeNull();
   }
   expect([fulfilled,unexpected]).toEqual([1,0]);
  }finally{await browser.close();}

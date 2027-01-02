@@ -3,6 +3,29 @@ import {EventEmitter} from 'node:events';
 import type {Page,Request} from 'playwright';
 import {observeBookingInitialLoad} from '../src/services/bookingInitialLoadBarrier';
 afterEach(()=>vi.useRealTimers());
+it.each([2,Infinity])('allows only bounded readiness checks, never two stop commands (%s)',async available=>{
+ vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']});
+ const context=new EventEmitter(),frame={};
+ const page=Object.assign(new EventEmitter(),{context:()=>context,mainFrame:()=>frame,isClosed:()=>false});
+ const b=observeBookingInitialLoad(page as unknown as Page,context as any);
+ const q={method:()=> 'POST',resourceType:()=> 'fetch',isNavigationRequest:()=>false,frame:()=>frame,
+  failure:()=>({errorText:'net::ERR_ABORTED'})};
+ b.beginNavigation(35_000);context.emit('request',q);
+ await vi.advanceTimersByTimeAsync(31_500);
+ let checks=0,stops=0;
+ const drain=b.drainBeforeInformation(()=>true,async(n,confirm)=>{
+  expect(n).toBe(1);
+  if(++checks<available)return null;
+  expect(confirm()).toBe(true);stops++;
+  setTimeout(()=>context.emit('requestfailed',q),650);
+  return ()=>'C';
+ });
+ await vi.advanceTimersByTimeAsync(3500);await drain;
+ expect(stops).toBe(available===2?1:0);expect(checks).toBe(Math.min(3,available));
+ const quiet=b.waitForFreshQuiet();await vi.advanceTimersByTimeAsync(5000);
+ expect((await quiet).status).toBe(stops?'QUIET_BEFORE_INFORMATION':'TIMED_OUT_NO_INFORMATION');
+ b.dispose();
+});
 it.each(['C','F','?',''])('requires a second real terminal and then 500 ms of quiet (%s)',async protocol=>{
  vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']});
  const context=new EventEmitter(),frame={};
